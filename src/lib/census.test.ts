@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fx from "./__fixtures__/census-2026-11-20.json";
 import type { EventRow } from "./agency/changes";
-import { addedWord, censusCandidate, censusCandidates, censusDue, censusPairs, headlineBase, numberWord, saleCensus, WATCH_LIST, wordMembers, type CensusCapture } from "./census";
+import { addedWord, censusCandidate, censusCandidates, censusDue, censusPairs, headlineBase, numberWord, saleCensus, WATCH_LIST, wordMembers, type CensusCapture, countedBeforeGrowth } from "./census";
 
 const NOW = "2026-11-20T17:00:00Z", AGENTS = WATCH_LIST.find(w => w.key === "agents")!;
 const cap = (id: number, domain: string, at: string, h1: string | null, o: { source?: string | null; ctas?: string[] } = {}): CensusCapture => ({ id, domain, at, source: o.source === undefined ? "h1" : o.source, h1, ctas: o.ctas ?? [] });
@@ -102,4 +102,28 @@ describe("cadence", () => {
     expect(c.deck).toMatch(/, up from 18 on 20 Nov: /);
   });
   it("counts read as words", () => { expect(numberWord(18)).toBe("Eighteen"); expect(numberWord(23)).toBe("Twenty-three"); });
+});
+
+describe("R2c · a count taken before the panel grew is not an earlier count", () => {
+  const before = [{ census_key: "agents", day: "2026-11-20", count: 16, base: 162, at: "2026-11-20T17:41:05.469Z" }];
+  const step = "2026-11-29T02:18:02.000Z", now = "2026-11-29T03:01:00Z";
+  it("28 Nov: 16 on the old panel, 26 a minute after 266 brands joined: it runs as the first count on this panel, with no 'up from'", () => {
+    expect(censusDue(26, before, "agents", now, step)).toEqual({ run: true, earlier: null, reason: "first run on this panel" });
+    expect(censusDue(26, before, "agents", now, null)).toMatchObject({ run: true, earlier: { count: 16, day: "2026-11-20" } });   // what it said before the rule
+  });
+  it("a count stored after the growth is compared as usual: same week does nothing, a later week says the earlier count", () => {
+    const after = [...before, { census_key: "agents", day: "2026-11-29", count: 26, base: 364, at: "2026-11-29T03:01:14Z" }];
+    expect(censusDue(27, after, "agents", "2026-11-29T15:00:00Z", step).run).toBe(false);
+    expect(censusDue(30, after, "agents", "2026-12-06T10:00:00Z", step)).toMatchObject({ run: true, earlier: { count: 26, day: "2026-11-29" }, reason: "count moved" });
+    expect(censusDue(27, after, "agents", "2026-12-06T10:00:00Z", step).run).toBe(false);
+  });
+  it("fewer than eight members still does not run", () => expect(censusDue(7, before, "agents", now, step).run).toBe(false));
+  it("judged on the stored time; without one, on the day, and the day of the growth counts as before", () => {
+    expect(countedBeforeGrowth({ day: "2026-11-29", at: "2026-11-29T02:18:01Z" }, step)).toBe(true);
+    expect(countedBeforeGrowth({ day: "2026-11-29", at: "2026-11-29T02:18:03+00:00" }, step)).toBe(false);
+    expect(countedBeforeGrowth({ day: "2026-11-29" }, step)).toBe(true);
+    expect(countedBeforeGrowth({ day: "2026-11-30" }, step)).toBe(false);
+    expect(countedBeforeGrowth({ day: "2026-11-20", at: "2026-11-20T17:41:05Z" }, null)).toBe(false);
+    expect(countedBeforeGrowth({ day: "2026-11-20", at: "2026-11-20T17:41:05Z" }, "not a date")).toBe(false);
+  });
 });

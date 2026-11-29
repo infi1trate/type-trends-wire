@@ -31,8 +31,10 @@ export async function storeSheets(db: Admin, r: ReviewCtx, deadline: number): Pr
 export type ReviewPassRun = { ran: boolean; why: string; items: string[]; ms: number; summary: import("./review").ReviewSummary | null; numbered: number; kept: number; run_id: number | null; /** PH1 · the drafts call this quiet pass made */ drafts?: string | null };
 /** One scheduled pass: not when held, when the clock is busy or another pass is open; otherwise the start row (unique five-minute slot,
  *  the chosen stories) before any work, at most two stories, then numbers and kept crops for what was released, then the finish row. */
-export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?: boolean } = {}): Promise<ReviewPassRun> {
+export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?: boolean; /** The time this pass really has (default REVIEW_PASS_MS). The scheduled pass runs after its route has answered, inside the 30 s the host keeps such work alive, and passes less. */ limitMs?: number } = {}): Promise<ReviewPassRun> {
   const clock = o.now ?? Date.now, t0 = clock();
+  // Every limit below is counted from the pass's own limit, so a shorter window stops the work earlier instead of being cut off by the host.
+  const PASS_MS = Math.min(rp.REVIEW_PASS_MS, Math.max(10_000, o.limitMs ?? rp.REVIEW_PASS_MS)), WORK_MS = PASS_MS - (rp.REVIEW_PASS_MS - rp.REVIEW_WORK_MS);
   const out: ReviewPassRun = { ran: false, why: "", items: [], ms: 0, summary: null, numbered: 0, kept: 0, run_id: null };
   try {
     const busy = rp.reviewBusy(t0);
@@ -54,7 +56,7 @@ export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?:
     const [{ reviewIO }, { runDesks }, { startRun }] = await Promise.all([import("./review.server"), import("./review"), import("../jobs/runs.server")]);
     let run: Awaited<ReturnType<typeof startRun>> | null = null;
     const work = runDesks(reviewIO(db, null, clock), {
-      deadline: t0 + rp.REVIEW_WORK_MS, limit: rp.REVIEW_ITEMS_MAX, waitOnTime: true,
+      deadline: t0 + WORK_MS, limit: rp.REVIEW_ITEMS_MAX, waitOnTime: true,
       onStart: async ids => {
         out.items = ids;
         run = await startRun("review-passes", { db, slot: rp.reviewSlot(t0), items: ids, note: ids.length ? `${ids.length} stories` : "nothing waiting" });
@@ -63,16 +65,16 @@ export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?:
       },
     });
     // The pass's own limit: the work stops at its deadline; this only makes sure the finish row is written in time.
-    const summary = await Promise.race([work, new Promise<null>(res => setTimeout(() => res(null), rp.REVIEW_PASS_MS - 4000 - (clock() - t0)))]);
+    const summary = await Promise.race([work, new Promise<null>(res => setTimeout(() => res(null), PASS_MS - 4000 - (clock() - t0)))]);
     out.summary = summary; out.ran = !!run && !(run as { slotTaken?: boolean }).slotTaken;
-    if (summary?.released.length && rp.REVIEW_PASS_MS - (clock() - t0) > 6000) {
+    if (summary?.released.length && PASS_MS - (clock() - t0) > 6000) {
       const b = await import("../stories/build.server");
       out.numbered = await b.assignStoryNumbers(db as never, { sinceDays: b.NUMBER_LOOKBACK_DAYS }).catch(() => 0);
       out.kept = await (await import("../stories/kept-crops.server")).keepStoryCrops(db as never).catch(() => 0);
     }
     // PH1 · a quiet pass has the room the publisher's drafts call needs (re-check passed, no pass with 30 s left made them yet).
     if (summary && !out.items.length && !o.byHand) {
-      const room = rp.REVIEW_PASS_MS - 4000 - (clock() - t0);
+      const room = PASS_MS - 4000 - (clock() - t0);
       const { DRAFTS_ROOM_MS, runDraftsIfDue } = await import("./publisher.server");
       if (room > DRAFTS_ROOM_MS) out.drafts = await runDraftsIfDue(db, { msLeft: room, held: () => import("./passes.server").then(m => m.isHeld(db, "drafts")).catch(() => true) }).catch(() => null);
     }

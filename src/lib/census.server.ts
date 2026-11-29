@@ -21,9 +21,9 @@ export async function censusCaptures(db: Db, now: number): Promise<CensusCapture
 }
 /** Stored counts whose census story is stored and still published (a count recorded for a story that never landed, or was retired, is not a run). */
 export async function censusHistory(db: Db): Promise<CensusInput["history"]> {
-  const { data, error } = await db.from("census_counts").select("census_key,day,count,base,story_id").order("id").limit(1000);
+  const { data, error } = await db.from("census_counts").select("census_key,day,count,base,story_id,created_at").order("id").limit(1000);
   if (error) throw error;
-  const rows = (data ?? []) as unknown as Pick<CensusRow, "census_key" | "day" | "count" | "base" | "story_id">[];
+  const rows = (data ?? []) as unknown as (Pick<CensusRow, "census_key" | "day" | "count" | "base" | "story_id"> & { created_at: string | null })[];
   // E2h: a recount row (`<story id>#recount:…`) belongs to its story, and as the later row it is the count the next census compares with.
   const ids = [...new Set(rows.map(r => censusStoryOf(r.story_id)))];
   if (!ids.length) return [];
@@ -33,12 +33,19 @@ export async function censusHistory(db: Db): Promise<CensusInput["history"]> {
   for (const e of [...(ed.data ?? [])].sort((a, b) => String(a.at).localeCompare(String(b.at)) || Number(a.id) - Number(b.id))) {
     if (e.action === "kill") state.set(e.story_id as string, "killed"); else if (e.action === "restore" || e.action === "pin") state.set(e.story_id as string, "published");
   }
-  return rows.filter(r => state.get(censusStoryOf(r.story_id)) === "published").map(r => ({ census_key: r.census_key, day: r.day, count: r.count, base: r.base }));
+  return rows.filter(r => state.get(censusStoryOf(r.story_id)) === "published").map(r => ({ census_key: r.census_key, day: r.day, count: r.count, base: r.base, at: r.created_at ?? null }));
+}
+/** R2c · when the panel last grew: the newest panel_since among panel brands. A read that fails throws, so the build makes no census
+ *  that pass (build.server catches censusInput) instead of one that compares across a growth it could not see. */
+export async function panelGrewAtOf(db: Db): Promise<string | null> {
+  const { data, error } = await db.from("library_sites").select("panel_since").eq("active", true).not("panel_since", "is", null).order("panel_since", { ascending: false }).limit(1);
+  if (error) throw error;
+  return ((data ?? [])[0] as { panel_since?: string | null } | undefined)?.panel_since ?? null;
 }
 export async function censusInput(db: Db, now: number): Promise<CensusInput> {
-  const [captures, history, surfaces] = await Promise.all([censusCaptures(db, now), censusHistory(db),
-    import("./surfaces.server").then(m => m.surfaceCaptures({ pages: ["home", "product"], days: CENSUS_DAYS, now })).catch(() => undefined)]);
-  return { captures, history, ...(surfaces ? { surfaces } : {}) };
+  const [captures, history, surfaces, panelGrewAt] = await Promise.all([censusCaptures(db, now), censusHistory(db),
+    import("./surfaces.server").then(m => m.surfaceCaptures({ pages: ["home", "product"], days: CENSUS_DAYS, now })).catch(() => undefined), panelGrewAtOf(db)]);
+  return { captures, history, panelGrewAt, ...(surfaces ? { surfaces } : {}) };
 }
 /** Append the counts census stories run on (one row per story; a retry of the same story is ignored). */
 export async function recordCensus(admin: Db, rows: CensusRow[]): Promise<number> {

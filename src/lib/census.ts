@@ -34,7 +34,7 @@ export type CensusPair = { domain: string; newest: CensusCapture; older: CensusC
 /** One stored count (census_counts): what a census story ran on. */
 export type CensusRow = { census_key: string; day: string; count: number; base: number; members: { domain: string; name: string; line: string }[]; story_id: string };
 /** `recount` (E2h, maintenance only): count every census as a correction of the one that ran, ignoring the cadence and the earlier count. */
-export type CensusInput = { captures: CensusCapture[]; /** W1b: live desktop home and product captures (measured fields) for the product-page census. */ surfaces?: SurfaceCapture[]; history: Pick<CensusRow, "census_key" | "day" | "count" | "base">[]; recount?: boolean };
+export type CensusInput = { captures: CensusCapture[]; /** W1b: live desktop home and product captures (measured fields) for the product-page census. */ surfaces?: SurfaceCapture[]; history: (Pick<CensusRow, "census_key" | "day" | "count" | "base"> & { /** When the count was stored (census_counts.created_at). */ at?: string | null })[]; recount?: boolean; /** R2c · when the panel last grew (the newest panel_since): a count stored before it was taken on a smaller panel. */ panelGrewAt?: string | null };
 /** A recount appended to census_counts keys its row `<story id>#recount:<ISO time>` (one count row per story id); this is the story it counts for. */
 export const censusStoryOf = (rowStoryId: string) => rowStoryId.split("#")[0]!;
 export const recountRowId = (storyId: string, at: string) => `${storyId}#recount:${at}`;
@@ -117,11 +117,23 @@ export function saleCensus(pairs: ReadonlyMap<string, CensusPair>): { base: numb
 }
 
 // CADENCE ----------------------------------------------------------------------------------------------------------------------------
+/** Whether a stored count was taken before the panel last grew. Judged on the stored time; a row without one is judged on its day
+ *  (a count on the day of the growth, or earlier, counts as before: the claim it guards is the one that must not be wrong). Pure. */
+export function countedBeforeGrowth(prev: { day: string; at?: string | null }, panelGrewAt: string | null | undefined): boolean {
+  const grew = Date.parse(panelGrewAt ?? "");
+  if (!Number.isFinite(grew)) return false;
+  const at = Date.parse(prev.at ?? "");
+  return Number.isFinite(at) ? at <= grew : prev.day <= new Date(grew).toISOString().slice(0, 10);
+}
 /** Whether a census runs now: at least eight members; the first run always; then once a week at most, only when the count moved by two. */
-export function censusDue(count: number, history: CensusInput["history"], key: string, now: string): { run: boolean; earlier: { count: number; day: string } | null; reason: string } {
+export function censusDue(count: number, history: CensusInput["history"], key: string, now: string, panelGrewAt: string | null = null): { run: boolean; earlier: { count: number; day: string } | null; reason: string } {
   if (count < CENSUS_MIN) return { run: false, earlier: null, reason: `fewer than ${CENSUS_MIN} homepages` };
   const prev = history.filter(h => h.census_key === key).sort((a, b) => a.day.localeCompare(b.day)).at(-1) ?? null;
   if (!prev) return { run: true, earlier: null, reason: "first run" };
+  // R2c · THE PANEL GREW SINCE THE EARLIER COUNT: that count was taken on fewer homepages, so "up from 16" would report the panel
+  // growing as homepages changing (28 Nov: 300 to 566 brands took the agents census from 16 to 26 in a minute). It runs as the first
+  // count on this panel, with no earlier count; the next census compares with this one.
+  if (countedBeforeGrowth(prev, panelGrewAt)) return { run: true, earlier: null, reason: "first run on this panel" };
   if (isoWeek(new Date(`${prev.day}T12:00:00Z`)) === isoWeek(new Date(now))) return { run: false, earlier: null, reason: "already ran this week" };
   if (Math.abs(count - prev.count) < CENSUS_MOVE_MIN) return { run: false, earlier: null, reason: `count moved by less than ${CENSUS_MOVE_MIN}` };
   return { run: true, earlier: { count: prev.count, day: prev.day }, reason: "count moved" };
@@ -214,14 +226,14 @@ export function censusCandidates(input: { now: string; census?: CensusInput | nu
   if (!input.census) return [];
   const pairs = new Map([...censusPairs(input.census.captures, input.now)].filter(([d]) => sites.has(d))), base = headlineBase(pairs), out: Candidate[] = [];
   for (const entry of WATCH_LIST) {
-    const members = wordMembers(entry, base), due = input.census.recount ? RECOUNT : censusDue(members.length, input.census.history, entry.key, input.now);
+    const members = wordMembers(entry, base), due = input.census.recount ? RECOUNT : censusDue(members.length, input.census.history, entry.key, input.now, input.census.panelGrewAt);
     if (due.run) out.push(censusCandidate({ key: entry.key, title: "Headlines", now: input.now, base: base.size, members, earlier: due.earlier, added: addedWord(entry, members, input.events, input.now, input.rotating), sites, rank }));
   }
-  const sale = saleCensus(pairs), due = input.census.recount ? RECOUNT : censusDue(sale.members.length, input.census.history, SALE_KEY, input.now);
+  const sale = saleCensus(pairs), due = input.census.recount ? RECOUNT : censusDue(sale.members.length, input.census.history, SALE_KEY, input.now, input.census.panelGrewAt);
   if (due.run) out.push(censusCandidate({ key: SALE_KEY, title: "Sale mode", now: input.now, base: sale.base, members: sale.members, earlier: due.earlier, sites, rank }));
   for (const sector of PRODUCT_CENSUS_SECTORS) {
     if (!input.census.surfaces) break;
-    const c = productCensus(input.census.surfaces, sites, sector, input.now), key = productCensusKey(sector), d = input.census.recount ? RECOUNT : censusDue(c.differ.length, input.census.history, key, input.now);
+    const c = productCensus(input.census.surfaces, sites, sector, input.now), key = productCensusKey(sector), d = input.census.recount ? RECOUNT : censusDue(c.differ.length, input.census.history, key, input.now, input.census.panelGrewAt);
     if (d.run) out.push(productCensusCandidate({ sector, now: input.now, base: c.base, differ: c.differ, earlier: d.earlier, sites, rank }));
   }
   return out;

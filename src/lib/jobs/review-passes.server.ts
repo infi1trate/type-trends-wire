@@ -1,16 +1,24 @@
 // N4c · story review's scheduled pass, and (writer pass) the story writer's pass when review is quiet.
 //
-// The scheduled caller gives up after five seconds (wire-followups.ts, T1) and a handler still working then does not finish: on
-// 27 Nov the first two writer passes run inside this handler wrote their start row and never a finish row, with no model call made.
-// So the writer pass is never run before the answer. When the host offers waitUntil (src/server.ts hands it in), the review pass
-// runs, the route answers, and the writer pass runs after the answer inside the time the host keeps such work alive
-// (HOST_AFTER_ANSWER_MS, which writer-pass.ts's HOST_MS equals). Without waitUntil (the route file's fallback, the dev server, tests)
-// the writer pass does not run at all: a pass that cannot finish only repeats a heavy load.
+// The scheduled caller gives up after five seconds (wire-followups.ts, T1) and a handler still working then does not finish. On
+// 27 Nov the first two writer passes run inside this handler wrote a start row and never a finish row. The review pass itself has the
+// same history: since 22 Nov six of its ten passes that had stories waiting were cut off (a start row, no finish), and stories waited
+// hours for a pass that happened to finish. So when the host offers waitUntil (src/server.ts hands it in) the route answers at once
+// and ALL the work runs after the answer, inside the time the host keeps such work alive (HOST_AFTER_ANSWER_MS): the review pass with
+// a limit that fits that window, then, only if review was quiet and quick, the writer pass. Without waitUntil (the route file's
+// fallback, the dev server, tests) review runs before the answer as it always did and the writer pass does not run.
+import { HOST_AFTER_ANSWER_MS } from "./wire-followups";
 import type { JobContext } from "./wire-followups.server";
+
+/** The review pass's limit when it runs after the answer: the host's window less a margin for the finish row. */
+export const REVIEW_AFTER_ANSWER_MS = HOST_AFTER_ANSWER_MS - 3_000;
+/** A quiet review pass must also have been this quick for the writer pass to follow it in the same window. */
+export const QUIET_QUICK_MS = 2_000;
 
 export type ReviewOut = { ran: boolean; why: string; items: unknown[]; ms: number; drafts?: unknown };
 export type ReviewPassesDeps = {
-  review: () => Promise<ReviewOut>;
+  /** The review pass; `limitMs` is the time it really has (undefined = its own default). */
+  review: (limitMs?: number) => Promise<ReviewOut>;
   /** The writer pass, given the time its window starts. Never throws. */
   writer: (t0: number) => Promise<unknown>;
   now: () => number;
@@ -18,13 +26,24 @@ export type ReviewPassesDeps = {
 /** Pure · a quiet review pass: nothing waiting, no drafts call, or review held. Not when the clock was busy or another pass ran. */
 export const quietReview = (r: Pick<ReviewOut, "why" | "items" | "drafts">) => !r.items.length && !r.drafts && (r.why === "nothing waiting" || r.why === "held");
 
-/** The pass after authentication: review first (before the answer, as it always ran), then the writer pass handed to the host. */
-export async function reviewThenWriter(deps: ReviewPassesDeps, ctx: JobContext = {}): Promise<{ review: ReviewOut; writer: "handed" | "not run: review was busy" | "not run: no waitUntil" }> {
-  const review = await deps.review();
-  if (!quietReview(review)) return { review, writer: "not run: review was busy" };
-  if (typeof ctx.waitUntil !== "function") return { review, writer: "not run: no waitUntil" };
-  try { ctx.waitUntil(deps.writer(deps.now()).catch(() => null)); } catch { return { review, writer: "not run: no waitUntil" }; }
-  return { review, writer: "handed" };
+/** The work handed to the host: review inside the window, then the writer pass if review was quiet and quick. Never throws. */
+export async function afterAnswer(deps: ReviewPassesDeps): Promise<"reviewed" | "reviewed, then the writer pass" | "failed"> {
+  try {
+    const t0 = deps.now(), review = await deps.review(REVIEW_AFTER_ANSWER_MS);
+    if (!quietReview(review) || deps.now() - t0 > QUIET_QUICK_MS) return "reviewed";
+    await deps.writer(t0);   // the writer's window is counted from the hand-over, not from now
+    return "reviewed, then the writer pass";
+  } catch { return "failed"; }
+}
+
+/** The pass after authentication. With waitUntil: answer first, everything after. Without: review before the answer, no writer pass. */
+export async function reviewThenWriter(deps: ReviewPassesDeps, ctx: JobContext = {}): Promise<{ review: ReviewOut | null; writer: "handed" | "ran before the answer" | "not run: no waitUntil" }> {
+  if (typeof ctx.waitUntil === "function") {
+    const work = afterAnswer(deps);   // started once; never run a second time
+    try { ctx.waitUntil(work); return { review: null, writer: "handed" }; }
+    catch { await work; return { review: null, writer: "ran before the answer" }; }   // the host refused the hand-over: finish what is already running
+  }
+  return { review: await deps.review(), writer: "not run: no waitUntil" };
 }
 
 export async function handleReviewPasses(request: Request, ctx: JobContext = {}): Promise<Response> {
@@ -38,9 +57,9 @@ export async function handleReviewPasses(request: Request, ctx: JobContext = {})
   const why = await standDown("review-passes"); if (why) return stoodDown(why);
   const [{ supabaseAdmin }, { runReviewPass }] = await Promise.all([import("@/integrations/supabase/client.server"), import("@/lib/newsroom/review-pass.server")]);
   const { review: r, writer } = await reviewThenWriter({
-    review: () => runReviewPass(supabaseAdmin) as Promise<ReviewOut>,
+    review: limitMs => runReviewPass(supabaseAdmin, limitMs ? { limitMs } : {}) as Promise<ReviewOut>,
     writer: async t0 => (await import("@/lib/stories/writer-pass.server")).runWriterPass(supabaseAdmin as never, t0),
     now: Date.now,
   }, ctx);
-  return Response.json({ ran: r.ran, why: r.why, items: r.items, ms: r.ms, writer }, { headers: { "cache-control": "no-store" } });
+  return Response.json(r ? { ran: r.ran, why: r.why, items: r.items, ms: r.ms, writer } : { handed: true, writer }, { headers: { "cache-control": "no-store" } });
 }
