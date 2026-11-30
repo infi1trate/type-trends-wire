@@ -61,7 +61,7 @@ describe("honest minimums", () => {
 
 const fakeDeps = (f: LongFacts, now: () => number) => {
   const seen = { notRun: [] as string[], ran: [] as { job: string; deadline: number }[] };
-  const run = Object.fromEntries(lj.LONG_JOBS.map(j => [j, async (_t0: number, deadline: number) => { seen.ran.push({ job: j, deadline }); return j; }])) as LongDeps["run"];
+  const run = Object.fromEntries(lj.LONG_JOBS.map(j => [j, async (_t0: number, deadline: number) => { seen.ran.push({ job: j, deadline }); return j; }])) as unknown as LongDeps["run"];
   const deps: LongDeps = { facts: async () => f, needs: j => lj.needsMs(j, C), run, notRun: async (_j, note) => { seen.notRun.push(note); }, now };
   return { deps, seen };
 };
