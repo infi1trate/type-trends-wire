@@ -10,16 +10,19 @@ import { WRITER_PLAN, tryModels, type Attempt, type Known } from "../stories/wri
 import { gatewayCall, providerCanRun } from "../stories/writer.server";
 import { DIGEST_PER_DAY, DIGEST_SCHEMA, DIGEST_SYSTEM, DIGEST_TOOL, REWRITE_DAYS, checkDigestText, digestUser, parseDigest, type DigestSheet, type DigestWritten } from "./writer";
 import { weekRange } from "./week";
+import { FROZEN_V, type Frozen } from "./as-of";
 
 export type DigestInsert = { week: string; facts_hash: string; headline: string; deck: string; argument: string[]; changes: string[]; chart_caption: string | null; use_text: string | null; model: string; passed: boolean; checked_at: string | null; attempts: number; cost: number; failures: string[]; log: Attempt[] };
-export type DigestMeta = { week: string; facts_hash: string; passed: boolean; created_at: string; attempts: number; failures: string[] | null; log: unknown };
+export type DigestMeta = { week: string; facts_hash: string; passed: boolean; created_at: string; attempts: number; failures: string[] | null; log: unknown; /** a checked text whose sheet is stored in digest_sheets */ frozen?: boolean };
 export type DigestIO = {
   metas: (weeks: string[]) => Promise<DigestMeta[]>;
   runs: (model: string) => boolean;
   call: (model: string, sheet: DigestSheet, failures: string[], signal: AbortSignal) => Promise<{ raw: unknown; cost: number; refused?: boolean } | null>;
   insert: (row: DigestInsert) => Promise<boolean>;
+  /** Store the sheet a checked text was written from (digest_sheets); the issue then reads it and is never owed again. */
+  freeze?: (row: DigestInsert, frozen: Frozen) => Promise<boolean>;
 };
-export type DigestJob = { week: string; sheet: DigestSheet; hash: string; subject: string[]; fallback: DigestWritten };
+export type DigestJob = { week: string; sheet: DigestSheet; hash: string; subject: string[]; fallback: DigestWritten; /** what a checked text freezes with it (chart series and numbers as of the week) */ freeze?: Pick<Frozen, "series" | "numbers"> };
 /** The room a Digest call needs before it starts (homes with honest timing): the three Digest calls so far took 7.8, 9.2 and 11.2 s
  *  (reservation to stored row, 21–22 Nov); 16 s is the longest plus about 40 %. The call is aborted 2 s before the deadline. */
 export const DIGEST_CALL_MIN_MS = 16_000;
@@ -42,6 +45,8 @@ export function owed(job: { week: string; hash: string }, metas: readonly Digest
   const r = weekRange(job.week); if (!r) return false;
   const end = Date.parse(r.endIso), mine = metas.filter(m => m.week === job.week);
   if (now < end || now > end + REWRITE_DAYS * 864e5) return false;
+  // A frozen checked issue keeps its text and sheet.
+  if (mine.some(m => m.passed && m.frozen)) return false;
   if (mine.some(m => m.facts_hash === job.hash && m.passed)) return false;
   return planFor(spentOn(metas, job.week, job.hash)).length > 0;
 }
@@ -65,14 +70,17 @@ export async function writeDigests(jobs: DigestJob[], io: DigestIO, known: Known
     const t = r.text ?? j.fallback;
     const row: DigestInsert = { week: j.week, facts_hash: j.hash, headline: t.headline, deck: t.deck, argument: t.argument, changes: t.changes, chart_caption: t.chart_caption || null, use_text: r.text ? t.use || null : null,
       model: r.text ? r.model : "template", passed: !!r.text, checked_at: r.text ? new Date(clock()).toISOString() : null, attempts: r.attempts, cost: Math.round(r.cost * 1e6) / 1e6, failures: r.failures.slice(0, 16), log: r.log };
-    if (await io.insert(row).catch(() => false)) out.rows.push(row);
+    if (await io.insert(row).catch(() => false)) {
+      out.rows.push(row);
+      if (row.passed && j.freeze && io.freeze) await io.freeze(row, { v: FROZEN_V, hash: j.hash, sheet: j.sheet, ...j.freeze }).catch(() => false);
+    }
   }
   return out;
 }
 
 type Admin = (typeof import("@/integrations/supabase/client.server"))["supabaseAdmin"];
 const dayStart = () => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.toISOString(); };
-const META_COLS = "week,facts_hash,passed,created_at,attempts,failures,log";
+const META_COLS = "id,week,facts_hash,passed,created_at,attempts,failures,log";
 /** Writer-model calls the digest writer made today (the story writer subtracts these from the shared ledger count). */
 export async function digestWriterCallsToday(admin: Pick<Admin, "from">): Promise<number> {
   const { data, error } = await admin.from("digest_texts").select(META_COLS).gte("created_at", dayStart());
@@ -86,11 +94,20 @@ export function digestIO(admin: Admin): DigestIO {
       if (!ok.length) return [];
       const { data, error } = await admin.from("digest_texts").select(META_COLS).in("week", ok).order("created_at", { ascending: false }).limit(500);
       if (error) throw new Error("digest_texts_read_failed");
-      return (data ?? []) as DigestMeta[];
+      const frozen = await admin.from("digest_sheets").select("text_id").in("week", ok);
+      if (frozen.error) throw new Error("digest_sheets_read_failed");
+      const ids = new Set((frozen.data ?? []).map(r => r.text_id));
+      return ((data ?? []) as (DigestMeta & { id: number })[]).map(m => ({ ...m, frozen: ids.has(m.id) }));
     },
     runs: providerCanRun,
     call: (model, sheet, failures, signal) => gatewayCall(admin, { model, system: DIGEST_SYSTEM, user: digestUser(sheet, failures), schema: DIGEST_SCHEMA as unknown as Record<string, unknown>, schemaName: "digest_text", tool: DIGEST_TOOL, maxTokens: 4000, textMaxTokens: 2500 }, signal),
     insert: async row => { const { error } = await admin.from("digest_texts").insert(row as never); if (error) throw new Error("digest_texts_insert_failed"); return true; },
+    freeze: async (row, frozen) => {
+      const t = await admin.from("digest_texts").select("id").eq("week", row.week).eq("facts_hash", row.facts_hash).eq("passed", true).order("created_at", { ascending: false }).limit(1);
+      const id = t.data?.[0]?.id; if (t.error || id == null) return false;
+      const { error } = await admin.from("digest_sheets").insert({ text_id: id, week: row.week, facts_hash: frozen.hash, sheet: frozen as never });
+      return !error;
+    },
   };
 }
 /** The writable jobs: closed weeks still inside REWRITE_DAYS, each with its sheet, fingerprint and fallback. */
@@ -102,7 +119,7 @@ export async function digestJobs(now = Date.now()): Promise<{ jobs: DigestJob[];
     const j = await issueJob(w).catch(() => null);
     if (!j) continue;
     const f = j.parts.fallback;
-    jobs.push({ week: w, sheet: j.sheet, hash: j.edition.hash, subject: j.edition.cover.terms, fallback: { headline: f.headline, deck: f.deck, argument: f.argument, changes: f.changes, chart_caption: f.chart_caption ?? "", use: "" } });
+    jobs.push({ week: w, sheet: j.sheet, hash: j.edition.hash, subject: j.edition.cover.terms, ...(j.rows.frozen ? {} : { freeze: { series: j.rows.series, numbers: j.rows.numbers } }), fallback: { headline: f.headline, deck: f.deck, argument: f.argument, changes: f.changes, chart_caption: f.chart_caption ?? "", use: "" } });
   }
   const sites = await pagedRows((f, t) => supabaseAnon().from("library_sites").select("name").not("name", "is", null).order("domain").range(f, t));
   return { jobs, known: { names: [...new Set([...seededNames(), ...((sites.data ?? []) as { name: string | null }[]).map(s => s.name).filter((n): n is string => !!n)])] } };

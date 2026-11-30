@@ -52,8 +52,10 @@ export type EditionRows = {
   pictures: Record<string, Picture | null | undefined>;
   /** Signal key → its well-covered quarters (share by quarter). */
   series: Record<string, SeriesPoint[] | undefined>;
-  numbers: { brands: number | null; confirmed: number; unconfirmed: number; ledger: { rate: number | null; hits: number; resolved: number } | null };
+  numbers: { brands: number | null; confirmed: number; unconfirmed: number; ledger: { rate: number | null; hits: number; resolved: number } | null; /** R2b · a panel step inside the week. */ restated?: string | null };
   texts: DigestTextRow[];
+  /** The sheet stored with the week's checked text, when it was frozen (as-of.ts). */
+  frozen?: import("./as-of").Frozen | null;
   /** The lead study, by its written headline (Keep reading). */
   study: { href: string; headline: string } | null;
 };
@@ -138,6 +140,7 @@ export function numbersLine(n: EditionRows["numbers"]): NumberPart[] {
   if (n.brands != null) out.push({ text: `${n.brands} brands tracked`, href: "/brands" });
   out.push({ text: `${n.confirmed} ${n.confirmed === 1 ? "change" : "changes"} confirmed this week`, href: KEEP_READING_TAPE });
   out.push({ text: `${n.unconfirmed} seen once and still unconfirmed`, href: `${KEEP_READING_TAPE}#seen-once` });
+  if (n.restated) out.push({ text: n.restated, href: "/brands" });
   if (n.ledger?.rate != null) out.push({ text: `forecast record ${Math.round(n.ledger.rate * 100)}% (${n.ledger.hits} of ${n.ledger.resolved} calls)`, href: "/ledger" });
   return out;
 }

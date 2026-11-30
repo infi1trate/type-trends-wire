@@ -123,26 +123,29 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const raw = await timed(T, "load", () => deps.load({ days, allRuns: !!o.allRuns, realRunIds: o.realRunIds ?? [], ...(T ? { timing: T } : {}) }));
   const integrityOut = confirmedInput(raw).unconfirmed;
   // E2e: the verdicts are stored first (every tape surface reads them), then only the passing part of each change goes on (integrity.ts).
-  const checksRecorded = raw.checks && deps.recordChecks ? await deps.recordChecks(raw.checks).catch(() => 0) : 0;
+  const checksRecorded = raw.checks && deps.recordChecks ? await timed(T, "record_checks", () => deps.recordChecks!(raw.checks!).catch(() => 0)) : 0;
   const loaded = confirmedInput(raw).input;
   // Headline calls first (they decide which headline changes count), inside a third of the budget; failures leave the change uncounted.
   const kinds = new Map(loaded.sites.map(x => [x.domain, x.kind ?? null]));
   const rotating = carouselEventIds(loaded.events, new Set(loaded.carousel ?? []));
   const fresh = deps.calls ? await timed(T, "calls", () => deps.calls!(loaded.events.filter(e => siteKind(e.domain, kinds.get(e.domain)) === "standard"), start + budget / 3, rotating).catch(() => ({}))) : {};
   const input: BuildInput = { ...loaded, calls: { ...(loaded.calls ?? {}), ...fresh } };
-  const existing = await deps.existing(new Date(Date.parse(input.now) - (days + 30) * 864e5).toISOString());
+  const existing = await timed(T, "existing", () => deps.existing(new Date(Date.parse(input.now) - (days + 30) * 864e5).toISOString()));
   const { candidates, ctx, newsDropped, newsKept, newsDrops, reversed, reversedIdentity, follows, moreRead, notNew, notSteady } = await timed(T, "candidates", () => allCandidates(input));
   const allShare = (k: string) => ctx.row(ctx.cur, canonical(k))?.current_share ?? null;
   const tracked = new Set(input.sites.map(s => s.domain));
   // One brand, one story: a later change to a brand with a published story in the window becomes a correction to that story.
   const shown: ShownStory[] = existing.filter(e => e.headline != null).map(e => ({ id: e.id, type: e.type, state: e.state ?? e.status, happened_at: e.happened_at, domains: e.domains, headline: e.headline!, deck: e.deck ?? null, facts: e.facts ?? [], source_ids: e.source_ids ?? [] }));
+  const planStart = clock();
   const { folds, told } = brandFolds(candidates, shown, input.now);
   // W1c: a page that followed its homepage adds its one fact to the brand's own stored story, published or held (append-only edit).
   folds.push(...followFolds(follows ?? [], shown, folds, input.now));
   const plan = planStories(candidates, existing, { tierOf: k => ctx.tiers.get(canonical(k)) ?? null, rankOf: d => ctx.rank.get(d) ?? null, tracked: d => tracked.has(d), covered: ctx.covered, shareOf: allShare }, { told });
   // AI lines: the top published new stories, then stored ones still without a line, inside the per-build and per-day caps, only while time remains.
+  if (T) T.ms.plan = clock() - planStart;
   const lines = new Map<string, { line: string; model: string; at: string }>(), later: LineRow[] = [];
   let timedOut = false;
+  const whyStart = clock();
   if (deps.why && (o.aiPerBuild ?? WHY_PER_BUILD) > 0) {
     let left = Math.max(0, Math.min(o.aiPerBuild ?? WHY_PER_BUILD, WHY_PER_BUILD, WHY_PER_DAY - await deps.why.used()));
     const fresh = plan.filter(p => p.status === "published" && p.type !== "launch").sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, left);
@@ -160,14 +163,16 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
       });
     } else if (todo.length) timedOut = true;
   }
+  if (T) T.ms.why = clock() - whyStart;
   let rows = plan.map(p => toRow(p, lines.get(p.id) ?? null, { desks: !!deps.awaitReview && DESKS_ON }));
   // E2g: a census story is stored only once the count it runs on is recorded (the next census compares with that count).
   const census = plan.filter(p => p.status === "published" && p.census);
   if (census.length && deps.recordCensus) {
-    const ok = await deps.recordCensus(census.map(p => ({ ...p.census!, story_id: p.id }))).then(() => true, () => false);
+    const ok = await timed(T, "census_record", () => deps.recordCensus!(census.map(p => ({ ...p.census!, story_id: p.id }))).then(() => true, () => false));
     if (!ok) { const drop = new Set(census.map(p => p.id)); rows = rows.filter(r => !drop.has(r.id)); }
   }
   const inserted = rows.length ? await timed(T, "store", () => deps.insert(rows)) : 0;
+  const afterStart = clock();
   const linesLater = later.length && deps.insertLines ? await deps.insertLines(later) : 0;
   // Numbers come after the insert so a story is numbered once it is published; a failure here never fails the build (the next build retries).
   const numbered = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0;
@@ -182,11 +187,12 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const pitched = deps.pitches ? await deps.pitches(pitchView(plan, existing, integrityOut, rotating, input, !!o.pitchDry)).catch(() => 0) : 0;
   // N2 · the desks review what is ready (drafted in an earlier build, or the writer cannot write it now) before the writer drafts the
   // new stories; their calls stop with time left for the writer. Released stories get their numbers and kept crops at once.
+  if (T) T.ms.after_store = clock() - afterStart;
   let desks: ReviewSummary | undefined, numberedAfter = 0, keptAfter = 0;
-  if (deps.review && DESKS_ON) {
-    desks = await deps.review({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined);
+  if (deps.review && DESKS_ON) await timed(T, "desks", async () => {
+    desks = await deps.review!({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined);
     if (desks?.released.length) { numberedAfter = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0; keptAfter = deps.keepCrops ? await deps.keepCrops().catch(() => 0) : 0; }
-  }
+  });
   // The sheets may use the build's time up to SHEETS_END_MS before the write deadline. They used to stop 15 s before it, to leave the
   // story writer its call; since the writer has its own pass (26 Nov) that reserve only starved the sheets: at 566 brands the build
   // reaches this line later than 15 s before the deadline, so no sheet was stored ("0 sheets" on every build) and the review pass

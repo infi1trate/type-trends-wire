@@ -186,6 +186,7 @@ export function checkDigestText(t: DigestWritten, f: DigestSheet, subject: reado
 /** The issue a reader sees (sheet, fingerprint, chosen text), or null when the week has no published story. */
 export function issueOf(r: EditionRows): { edition: Edition; sheet: DigestSheet } | null {
   const p = editionParts(r); if (!p) return null;
-  const sheet = digestSheet(p);
-  return { edition: finishEdition(p, digestHash(sheet), r.texts), sheet };
+  // A frozen issue keeps the sheet and fingerprint its checked text was written from.
+  const sheet = r.frozen?.sheet ?? digestSheet(p);
+  return { edition: finishEdition(p, r.frozen?.hash ?? digestHash(sheet), r.texts), sheet };
 }

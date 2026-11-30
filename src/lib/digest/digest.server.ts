@@ -16,6 +16,7 @@ import { briefEventDomains, closedWeeks, editionParts, fiveRows, weekStories, ar
 import { issueOf } from "./writer";
 import type { StoredCall } from "../ledger/ledger";
 import { withdrewChange } from "./withdrawn";
+import { isFrozen, restatedFor, runAsOf, withFrozen, type Frozen } from "./as-of";
 type Db = ReturnType<typeof supabaseAnon>;
 async function pages<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 500) {
   const out: T[] = [];
@@ -59,6 +60,35 @@ async function weekCounts(db: Db, startIso: string, endIso: string): Promise<{ c
   const split = splitChecked(events, checks);
   return { confirmed: split.tape.length, unconfirmed: split.unconfirmed.length };
 }
+/** The sheet frozen with the week's checked text (newest), or null: an issue without one is computed as of its week. */
+export async function frozenSheet(db: Db, week: string): Promise<Frozen | null> {
+  const r = await db.from("digest_sheets").select("sheet").eq("week", week).order("id", { ascending: false }).limit(1);
+  if (r.error) throw r.error;
+  const f = r.data?.[0]?.sheet;
+  return isFrozen(f) ? f : null;
+}
+/** The run current at a week's end: the newest real run computed before it, else (before real runs) the newest readable sandbox run. */
+export async function runAsOfWeek(db: Db, endIso: string): Promise<number | null> {
+  const [{ fetchRealRuns }, { READABLE_SANDBOX_RUN }] = await Promise.all([import("../real-runs"), import("../run-gap")]);
+  const ok = await db.from("forecast_runs").select("id,computed_at,panel_step_id").eq("status", "ok").order("id", { ascending: false }).limit(40);
+  if (ok.error) throw ok.error;
+  const runs = (ok.data ?? []).map(r => ({ id: r.id, at: r.computed_at, step: r.panel_step_id ?? null }));
+  const real = await fetchRealRuns(db, { runs });
+  return (runAsOf(real, endIso) ?? runAsOf(runs.filter(r => r.id <= READABLE_SANDBOX_RUN), endIso))?.id ?? null;
+}
+/** The chart series of one run (library-wide rows, well-covered quarters), for the given signal keys. */
+export async function seriesOfRun(db: Db, runId: number, keys: ReadonlySet<string>): Promise<EditionRows["series"]> {
+  const { wellCovered } = await import("../kit"), out: EditionRows["series"] = {};
+  const want = [...keys].map(k => { const i = k.indexOf(":"); return { key: k, dimension: k.slice(0, i), value: k.slice(i + 1) }; }).filter(k => k.dimension && k.value);
+  await Promise.all(want.map(async k => {
+    const { data, error } = await db.from("forecasts").select("quarters:evidence->quarters").eq("run_id", runId).eq("scope", "all").eq("dimension", k.dimension).eq("value", k.value).limit(1);
+    if (error) throw error;
+    const q = data?.[0]?.quarters;
+    if (Array.isArray(q)) out[k.key] = (q as { q: string; s: number | null; n: number }[]).filter(wellCovered as (p: unknown) => boolean).map(p => ({ q: p.q, s: p.s as number, n: p.n }));
+  }));
+  return out;
+}
+const seriesAsOf = async (db: Db, keys: ReadonlySet<string>, endIso: string) => { const id = await runAsOfWeek(db, endIso); return id == null ? {} : seriesOfRun(db, id, keys); };
 /** Everything one closed week's issue is assembled from, or null when the week is not an issue week. */
 export async function editionRows(week: string): Promise<EditionRows | null> {
   const range = weekRange(week);
@@ -68,21 +98,26 @@ export async function editionRows(week: string): Promise<EditionRows | null> {
   const all = await storyIndex();
   const stories = streamOf(all).map(editionStory), retired = all.map(retiredOf).filter((x): x is RetiredStory => !!x);
   const rows = fiveRows(weekStories(week, stories));
-  const [pictures, series, counts, brands, calls, texts, study, brief] = await Promise.all([
+  const frozen = await frozenSheet(db, week);
+  const keys = new Set(rows.flatMap(r => r.signal_keys));
+  const [pictures, series, counts, brands, calls, texts, study, brief, restated] = await Promise.all([
     Promise.all(rows.map(async r => [r.id, await pictureOf(r)] as const)).then(x => Object.fromEntries(x)),
-    import("../front/front.server").then(async ({ quarterSeries }) => { const { wellCovered } = await import("../kit"); const keys = new Set(rows.flatMap(r => r.signal_keys));
-      return Object.fromEntries((await quarterSeries()).filter(x => keys.has(x.key)).map(x => [x.key, x.quarters.filter(wellCovered).map(p => ({ q: p.q, s: p.s as number, n: p.n }))])); }).catch(() => ({})),
-    weekCounts(db, range.startIso, range.endIso),
-    db.from("library_sites").select("domain", { count: "exact", head: true }).eq("active", true).lt("added_at", range.endIso),
+    frozen ? frozen.series : seriesAsOf(db, keys, range.endIso).catch(() => ({})),
+    frozen ? frozen.numbers : weekCounts(db, range.startIso, range.endIso),
+    // As of the week's end: the brands that had joined the panel by then (R2a · panel_since), not today's panel.
+    frozen ? { count: frozen.numbers.brands, error: null } : db.from("library_sites").select("domain", { count: "exact", head: true }).eq("active", true).lt("panel_since", range.endIso),
     pages<StoredCall>((f, t) => db.from("forecast_calls").select("made_at,resolved_at,outcome,trait,stage_at_call,target_quarter").lt("made_at", range.endIso).order("id").range(f, t) as never),
     db.from("digest_texts").select("week,facts_hash,headline,deck,argument,changes,chart_caption,use_text,model,passed,checked_at,created_at").eq("week", week).order("created_at", { ascending: false }).limit(20).then(r => (r.error ? [] : r.data ?? [])),
     import("../data-stories/page.server").then(m => m.storedStudyShelf()).then(x => x?.[0] ? { href: x[0].href, headline: x[0].headline } : null).catch(() => null),
     db.from("weekly_briefs").select("brief").eq("week", week).maybeSingle().then(must),
+    frozen ? frozen.numbers.restated ?? null : db.from("panel_steps").select("at,brands_before,brands_after").gte("at", range.startIso).lt("at", range.endIso).order("at").limit(1)
+      .then(r => restatedFor(r.error ? null : r.data?.[0] ?? null, range.startIso, range.endIso)),
   ]);
   if (brands.error) throw brands.error;
   const { ledgerSummary, asOf } = await import("../ledger/ledger"), ledger = ledgerSummary(asOf(calls, range.endIso));
-  return { week, stories, retired, briefDomains: brief ? briefEventDomains(brief.brief) : null, pictures, series, texts: texts as EditionRows["texts"], study,
-    numbers: { brands: brands.count ?? null, ...counts, ledger: { rate: ledger.rate, hits: ledger.hits, resolved: ledger.resolved } } };
+  const out: EditionRows = { week, stories, retired, briefDomains: brief ? briefEventDomains(brief.brief) : null, pictures, series, texts: texts as EditionRows["texts"], study,
+    numbers: { brands: brands.count ?? null, confirmed: counts.confirmed, unconfirmed: counts.unconfirmed, ledger: { rate: ledger.rate, hits: ledger.hits, resolved: ledger.resolved }, ...(restated ? { restated } : {}) } };
+  return frozen ? withFrozen(out, frozen) : out;
 }
 /** The issue a reader sees for one closed week, or null when that week has no published story. */
 export async function computeIssue(week: string | null): Promise<Edition | null> {
@@ -94,7 +129,7 @@ export async function computeIssue(week: string | null): Promise<Edition | null>
 export async function issueJob(week: string) {
   const rows = await editionRows(week);
   const p = rows ? editionParts(rows) : null, r = rows ? issueOf(rows) : null;
-  return p && r ? { parts: p, sheet: r.sheet, edition: r.edition } : null;
+  return p && r && rows ? { parts: p, sheet: r.sheet, edition: r.edition, rows } : null;
 }
 export const ISSUE_V = 5;
 const isEdition = (x: unknown): x is Edition => !!x && typeof x === "object" && (x as { v?: unknown }).v === ISSUE_V;

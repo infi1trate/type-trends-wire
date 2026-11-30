@@ -1469,6 +1469,41 @@ export type Database = {
         }
         Relationships: []
       }
+      digest_sheets: {
+        Row: {
+          created_at: string
+          facts_hash: string
+          id: number
+          sheet: Json
+          text_id: number
+          week: string
+        }
+        Insert: {
+          created_at?: string
+          facts_hash: string
+          id?: never
+          sheet: Json
+          text_id: number
+          week: string
+        }
+        Update: {
+          created_at?: string
+          facts_hash?: string
+          id?: never
+          sheet?: Json
+          text_id?: number
+          week?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "digest_sheets_text_id_fkey"
+            columns: ["text_id"]
+            isOneToOne: true
+            referencedRelation: "digest_texts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       digest_texts: {
         Row: {
           argument: Json
