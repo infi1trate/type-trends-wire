@@ -27,6 +27,6 @@ export async function lastFullBuild(db: Admin): Promise<LastFull> {
     const { data, error } = await db.from("job_runs").select("at,detail").eq("job", "story-build").eq("phase", "finish").eq("ok", true).eq("detail->>full", "true").order("id", { ascending: false }).limit(1);
     if (error || !data?.[0]) return null;
     const print = printOf(data[0].detail), full = (data[0].detail as { full?: unknown } | null)?.full === true;
-    return print && full ? { print, at: data[0].at } : null;
+    return print && full ? { print, at: data[0].at, after: (await import("./after-store")).afterMarkOf(data[0].detail) } : null;
   } catch { return null; }
 }

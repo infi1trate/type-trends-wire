@@ -1,6 +1,6 @@
 // One bounded, idempotent story build: load what exists (anonymous public reads), make candidates, score, plan, write
 // at most a few "why it matters" lines inside the AI budget, and insert with ON CONFLICT DO NOTHING. Never runs in DEV runs.
-import { panelHistoryRows as readHistory } from "../history.server";
+import { historyRowsSliced } from "../history.server";
 import { decodeEntities } from "../entities";
 import { forecastSiteTraits, type SiteRow } from "../forecast-signals";
 import { canonical } from "../labels";
@@ -25,7 +25,8 @@ import { triedWriter, writeStories, writerIO, type WriterIO, type WriteResult } 
 import { AI_MODELS } from "../ai-models";
 import type { Ctx } from "./candidates";
 import { carouselEventIds, isShowcaseSector } from "../carousel";
-import { buildNeedMs, newTiming, roomFor, timed, timingDetail, type BuildTiming } from "./build-timing";
+import { buildNeedMs, newTiming, roomFor, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
+import { AFTER_PARTS, afterPlan, afterSettled, dropsPrint, type AfterMark, type AfterPart } from "./after-store";
 import { desktopOf, pagesSideBySide } from "./load-plan";
 import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/review";
 
@@ -91,8 +92,8 @@ export type BuildDeps = {
 export type BuildOptions = { dev?: boolean; days?: number; allRuns?: boolean; budgetMs?: number; aiPerBuild?: number; realRunIds?: number[]; now?: () => number;
   /** U4 · the desk asking now: a run that writes nothing, whose pitch answers say "would run" instead of "ran". */ pitchDry?: boolean;
   /** When the writer must stop starting calls (absolute ms); default the build's own budget. */ writeDeadline?: number;
-  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; writerPerBuild?: number; writeLimit?: number };
-export type BuildResult = { ok: true; /** P2 · stage changes and crossovers recorded as "more homepages read, not a change" (never built). */ more_read?: string[]; desks?: ReviewSummary; sheets?: number; checks_recorded?: number; retired_reread?: number; pitched?: number; skipped?: "dev" | "held"; kept_crops?: number; retired_reversed?: number; folded?: number; considered: number; inserted: number; published: number; held: number; why_lines: number; timed_out: boolean; news_kept: number; news_dropped: number; news_drops?: import("./candidates").NewsDrops; numbered?: number; plan?: Planned[]; texts?: Pick<WriteResult, "written" | "checked" | "calls" | "skipped"> & { rows?: WriteResult["rows"] } };
+  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; /** after-store.ts · the build is settled (inputs unchanged since parts last all ran ok). */ after?: { settled: boolean; lastWireDrops: string | null }; writerPerBuild?: number; writeLimit?: number };
+export type BuildResult = { ok: true; /** after-store.ts · every part that ran succeeded; which ran; the news-refusal print pitches read. */ after_ok?: boolean; after_ran?: string[]; wire_drops?: string; /** P2 · stage changes and crossovers recorded as "more homepages read, not a change" (never built). */ more_read?: string[]; desks?: ReviewSummary; sheets?: number; checks_recorded?: number; retired_reread?: number; pitched?: number; skipped?: "dev" | "held"; kept_crops?: number; retired_reversed?: number; folded?: number; considered: number; inserted: number; published: number; held: number; why_lines: number; timed_out: boolean; news_kept: number; news_dropped: number; news_drops?: import("./candidates").NewsDrops; numbered?: number; plan?: Planned[]; texts?: Pick<WriteResult, "written" | "checked" | "calls" | "skipped"> & { rows?: WriteResult["rows"] } };
 
 /** N2 · a story the engine would run is stored held, awaiting review: standards, then the editor in chief, release it through the door.
  *  Launches (shown only in New on the scene, never ranked) are stored as before. */
@@ -173,18 +174,25 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   }
   const inserted = rows.length ? await timed(T, "store", () => deps.insert(rows)) : 0;
   const afterStart = clock();
-  const linesLater = later.length && deps.insertLines ? await deps.insertLines(later) : 0;
+  // After-store parts (after-store.ts): on a settled build that stored nothing, a part with no work is skipped; otherwise each runs as before.
+  const wireDrops = dropsPrint(newsDrops ?? null);
+  const run = afterPlan({ settled: !!o.after?.settled, inserted, laterLines: later.length, reversed: reversed.length, folds: folds.length, checksRecorded, wireDrops, lastWireDrops: o.after?.lastWireDrops ?? null });
+  let afterOk = true;
+  const part = <V>(name: AfterPart, on: boolean, work: () => Promise<V>, none: V, quiet = true): Promise<V> => on ? timed(T, `after_${name}` as BuildPhase, () => quiet ? work().catch(() => { afterOk = false; return none; }) : work()) : Promise.resolve(none);
+  // The lines' insert was never caught (a failure fails the build), as before.
+  const linesLater = await part("lines", run.lines && !!deps.insertLines, () => deps.insertLines!(later), 0, false);
   // Numbers come after the insert so a story is numbered once it is published; a failure here never fails the build (the next build retries).
-  const numbered = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0;
+  const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, () => deps.assignNumbers!(), 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
-  const kept = deps.keepCrops ? await deps.keepCrops().catch(() => 0) : 0;
+  const kept = await part("kept_crops", run.kept_crops && !!deps.keepCrops, () => deps.keepCrops!(), 0);
   // A change back retires the story that already ran on the change it reverses (append-only kill edits; never fails the build).
-  const retired = reversed.length && deps.retireReversed ? await deps.retireReversed(reversed, reversedIdentity).catch(() => 0) : 0;
-  const folded = folds.length && deps.appendFolds ? await deps.appendFolds(folds).catch(() => 0) : 0;
+  const retired = await part("retire", run.retire && !!deps.retireReversed, () => deps.retireReversed!(reversed, reversedIdentity), 0);
+  const folded = await part("folds", run.folds && !!deps.appendFolds, () => deps.appendFolds!(folds), 0);
   // I3: a story whose changes turned out to be AI re-reads is re-checked on what still passes (append-only; never fails the build).
-  const reread = deps.retireRereads ? await deps.retireRereads(existing).catch(() => 0) : 0;
+  const reread = await part("reread", run.reread && !!deps.retireRereads, () => deps.retireRereads!(existing), 0);
   // U4: pitches are answered from the plan just made (after numbering, so a pitch that ran gets its number); never fails the build.
-  const pitched = deps.pitches ? await deps.pitches(pitchView(plan, existing, integrityOut, rotating, input, !!o.pitchDry)).catch(() => 0) : 0;
+  const pitched = await part("pitches", run.pitches && !!deps.pitches, () => deps.pitches!(pitchView(plan, existing, integrityOut, rotating, input, !!o.pitchDry)), 0);
+  const afterRan = AFTER_PARTS.filter(k => run[k]);
   // N2 · the desks review what is ready (drafted in an earlier build, or the writer cannot write it now) before the writer drafts the
   // new stories; their calls stop with time left for the writer. Released stories get their numbers and kept crops at once.
   if (T) T.ms.after_store = clock() - afterStart;
@@ -212,7 +220,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
       if (r.written && deps.writtenSheets) await deps.writtenSheets(r.rows.flatMap(x => { const j = jobs.find(y => y.story.id === x.story_id); return j ? [{ story_id: x.story_id, sheet: j.facts }] : []; })).catch(() => 0);
     } catch { texts = { written: 0, checked: 0, calls: 0, skipped: 0 }; }
   });
-  return { ok: true, ...(desks ? { desks } : {}), ...(sheets != null ? { sheets } : {}), checks_recorded: checksRecorded, numbered: numbered + numberedAfter, ...(deps.pitches ? { pitched } : {}), kept_crops: kept + keptAfter, ...(texts ? { texts } : {}), retired_reversed: retired, ...(deps.retireRereads ? { retired_reread: reread } : {}), folded, considered: candidates.length, inserted, published: plan.filter(p => p.status === "published").length, held: plan.filter(p => p.status === "held").length, why_lines: lines.size + linesLater, timed_out: timedOut || clock() - start > budget, news_kept: newsKept, news_dropped: newsDropped, news_drops: newsDrops, ...(moreRead?.length ? { more_read: moreRead.map(m => `${m.id}: ${m.reason} (${m.earlier.read ?? "?"} homepages read in run ${m.earlier.run}, ${m.later.read ?? "?"} in run ${m.later.run})`) } : {}), ...(notNew?.length ? { not_new: notNew.map(m => `${m.id}: ${m.reason}${m.quarter ? ` (${m.quarter.q}: ${(m.quarter.share * 100).toFixed(1)}% of ${m.quarter.read} homepages read)` : ""}`) } : {}), ...(notSteady?.length ? { not_steady: notSteady.map(m => `${m.id}: ${m.reason} (${m.field}, ${m.scope})`) } : {}), plan };
+  return { ok: true, after_ok: afterOk && !timedOut, after_ran: afterRan, wire_drops: wireDrops, ...(desks ? { desks } : {}), ...(sheets != null ? { sheets } : {}), checks_recorded: checksRecorded, numbered: numbered + numberedAfter, ...(deps.pitches ? { pitched } : {}), kept_crops: kept + keptAfter, ...(texts ? { texts } : {}), retired_reversed: retired, ...(deps.retireRereads ? { retired_reread: reread } : {}), folded, considered: candidates.length, inserted, published: plan.filter(p => p.status === "published").length, held: plan.filter(p => p.status === "held").length, why_lines: lines.size + linesLater, timed_out: timedOut || clock() - start > budget, news_kept: newsKept, news_dropped: newsDropped, news_drops: newsDrops, ...(moreRead?.length ? { more_read: moreRead.map(m => `${m.id}: ${m.reason} (${m.earlier.read ?? "?"} homepages read in run ${m.earlier.run}, ${m.later.read ?? "?"} in run ${m.later.run})`) } : {}), ...(notNew?.length ? { not_new: notNew.map(m => `${m.id}: ${m.reason}${m.quarter ? ` (${m.quarter.q}: ${(m.quarter.share * 100).toFixed(1)}% of ${m.quarter.read} homepages read)` : ""}`) } : {}), ...(notSteady?.length ? { not_steady: notSteady.map(m => `${m.id}: ${m.reason} (${m.field}, ${m.scope})`) } : {}), plan };
 }
 
 /** What the writer may know about the stories of this build: the loaded events, captured copy, headline calls, names and library numbers. */
@@ -277,6 +285,8 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   }
   return { runs, chosen };
   }));
+  const sitesP = pages<{ domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null }>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never);
+  const panelP = sitesP.then(rows => new Set(rows.filter(r => r.active && r.panel_since != null).map(r => r.domain)));
   const [historyRows, alerts, wire, launches, sites, now_, archive, setters, rebrands] = await Promise.all([
     // From REVERSAL_DAYS before the window, so a change back inside the window finds the change it reverses (reversal.ts).
     // library_events itself (the feed view keeps only the latest 200 rows, which a busy day overruns); sector comes from library_sites.
@@ -286,11 +296,13 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     // PH1 · only launches over the line (votes floor and slug's beat, launches.ts) are candidates; the rest stay wire items.
     timed(T, "wire", () => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,votes,topics").eq("source_kind", "producthunt").gte("published_at", since).order("id").limit(200)
       .then(async r => ({ ...r, data: r.data ? r.data.filter((await import("../launches")).onTheLine) : r.data }))),
-    timed(T, "sites_history", () => pages<{ domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null }>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never)),
-    timed(T, "sites_history", () => readHistory<SiteRow & { captured_at: string | null }>(db, HIST, { now: true })),
-    timed(T, "sites_history", () => readHistory<SiteRow>(db, HIST, { now: false })),
+    timed(T, "sites_history", () => sitesP),
+    // The panel set (R2a: active with panel_since, as panelHistoryRows reads it) comes from the sites read above instead of two more
+    // reads of library_sites; each history read walks its rows in domain slices side by side (same rows, same order).
+    timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { captured_at: string | null; domain: string }>(db, HIST, { now: true }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
+    timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { domain: string }>(db, HIST, { now: false }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", async (): Promise<{ data: { domain: string; rank: number }[] | null; error: unknown }> => { const latest = (await runsP).chosen.at(-1)?.id ?? null; return latest == null ? { data: [], error: null } : await db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"); }),
-    timed(T, "sites_history", () => import("../rebrands.server").then(m => m.rebrandRows())),
+    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows())),
   ]);
   for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
   const { runs } = await runsP;
@@ -617,14 +629,18 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
       return nnote;
     }
     const timing = newTiming(), tb = Date.now();
-    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
+    // after-store.ts · settled when nothing the after-store parts work from moved since they last all ran ok (newest pitch id: one indexed read).
+    const pitchId = await qdb.from("pitches").select("id").order("id", { ascending: false }).limit(1).then(x => (x.error ? null : (x.data?.[0] as { id: number } | undefined)?.id ?? 0), () => null);
+    const settled = afterSettled(last?.after ?? null, print, pitchId, Date.now());
+    const after = { settled, lastWireDrops: last?.after?.wire_drops ?? null };
+    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing, after }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
     const ms = timingDetail(timing, tb, Date.now());
     if (r) console.info("story build", job, { inserted: r.inserted, published: r.published, held: r.held, texts: r.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null });
     else console.warn("story build timed out", job);
     const note = r?.skipped === "held" ? `${job} · held: job_hold on stories` : r ? `${job} · ${r.inserted} new, ${r.published} published, ${r.held} held${r.sheets != null ? `, ${r.sheets} sheets` : ""}` : `${job} · timed out after ${Math.round((Date.now() - now) / 1000)} s (${Math.round(budgetMs / 1000)} s left when it started)`;
     // Writer pass · the writer's counts go in the detail, so a starved writer reads as skipped, not silence.
     const texts = r?.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null;
-    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms } : { why: quick.why, texts, ms, ...(r ? {} : { owed: true }) });
+    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms, ...(r.after_ok && print && pitchId != null ? { after: (settled && last?.after ? { ...last.after, wire_drops: r.wire_drops ?? null } : { at: new Date(tb).toISOString(), print, pitch: pitchId, wire_drops: r.wire_drops ?? null }) satisfies AfterMark } : {}), after_ran: r.after_ran ?? [] } : { why: quick.why, texts, ms, ...(r ? {} : { owed: true }) });
     // E3b: the front page's tape and card pictures come from records this build writes now, not from live reads per visit.
     if (r && r.skipped !== "held") await (await import("../records/refresh.server")).writeFrontRecords(job, jobStartedAt + LIMIT - 5000);
     // N1 · the state history: what this build and its writers stored, recorded as states (at most every five minutes; never fails the job).

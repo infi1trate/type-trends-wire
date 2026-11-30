@@ -7,9 +7,8 @@ import { stored } from "./records/store.server";
 import { PROMO_COLS, promoTexts } from "./promo";
 type Db = ReturnType<typeof supabaseAnon>;
 async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
-  const out: T[] = [];
-  for (let from = 0; ; from += 1000) { const { data, error } = await page(from, from + 999); if (error) throw error; out.push(...(data ?? [])); if (!data || data.length < 1000) break; }
-  return out;
+  // Three pages side by side (same pages, same order, no cap), because one after another the events and wire took over a second each.
+  return (await import("./stories/load-plan")).pagesSideBySide<T>(page, 1000, 3, Number.POSITIVE_INFINITY);
 }
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 async function load(db: Db): Promise<{ rows: Rebrand[]; data_through: string | null; partial?: true }> {
@@ -28,12 +27,16 @@ async function load(db: Db): Promise<{ rows: Rebrand[]; data_through: string | n
   const events = checked.tape;
   const ids = [...new Set(events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]).filter((x): x is number => x != null))];
   const snaps: SideIn[] = [];
-  for (let i = 0; i < ids.length; i += 200) {
-    const chunk = ids.slice(i, i + 200);
-    const [s, tg] = await Promise.all([
+  // Chunks are read four at a time (they were read one after another: about 4 s at 566 brands, the story build's slowest read) and
+  // handled in chunk order, so `snaps` is the same list in the same order.
+  const chunks: number[][] = []; for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+  const read = (chunk: number[]) => Promise.all([
       db.from("library_snapshots").select(`id,captured_at,h1:signals->type->rendered->h1->>family,body:signals->type->rendered->body->>family,theme:signals->color->>theme,bg:signals->color->>page_bg,accent:signals->color->>accent,palette:signals->color->palette,hero_media:signals->layout->>hero_media,archive_url:signals->archive->>wayback_url,${PROMO_COLS}`).in("id", chunk),
       db.from("library_tags").select("snapshot_id,tags").in("snapshot_id", chunk),
     ]);
+  const got: Awaited<ReturnType<typeof read>>[] = [];
+  for (let i = 0; i < chunks.length; i += 4) got.push(...await Promise.all(chunks.slice(i, i + 4).map(read)));
+  for (const [s, tg] of got) {
     if (s.error || tg.error) throw s.error ?? tg.error;
     const tags = new Map((tg.data ?? []).map(t => [t.snapshot_id, t.tags as Record<string, unknown> | null]));
     for (const r of (s.data ?? []) as unknown as Record<string, unknown>[]) {

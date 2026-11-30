@@ -1,9 +1,9 @@
 // Story build room · where a full build's time goes. Pure: a clock in, milliseconds per phase out, plus the phases still open (a build
 // cut off by its deadline says where it was). Stored in the story-build finish row's detail as `ms`, on success and on a time-out.
-export const LOAD_PHASES = ["runs", "events", "checks", "wire", "sites_history", "texts", "census", "quiet", "steady"] as const;
+export const LOAD_PHASES = ["runs", "events", "checks", "wire", "sites_history", "texts", "census", "quiet", "steady", "rebrands"] as const;
 // record_checks, existing, plan, why, census_record, after_store (lines, numbers, kept crops, retirements, folds, re-reads, pitches) and desks
 // are the steps between load and sheets that the finish row did not name before (30 Nov: 11.7 s total, about 6 s named).
-export const BUILD_PHASES = ["load", ...LOAD_PHASES, "record_checks", "calls", "existing", "candidates", "plan", "why", "census_record", "store", "after_store", "desks", "sheets", "writer"] as const;
+export const BUILD_PHASES = ["load", ...LOAD_PHASES, "record_checks", "calls", "existing", "candidates", "plan", "why", "census_record", "store", "after_store", "after_lines", "after_numbers", "after_kept_crops", "after_retire", "after_folds", "after_reread", "after_pitches", "desks", "sheets", "writer"] as const;
 export type BuildPhase = (typeof BUILD_PHASES)[number];
 export type BuildTiming = { ms: Partial<Record<BuildPhase, number>>; open: BuildPhase[]; first: Partial<Record<BuildPhase, number>>; clock: () => number };
 

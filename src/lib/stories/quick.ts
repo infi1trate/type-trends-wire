@@ -14,7 +14,7 @@ export type BuildPrint = {
 export const FULL_BUILD_EVERY_MS = 2 * 3_600_000;
 export const PRINT_KEYS = ["events", "wire", "runs", "stories", "edits"] as const satisfies readonly (keyof BuildPrint)[];
 /** The last full build's print and time, as its finish row stored them. */
-export type LastFull = { print: BuildPrint; at: string } | null;
+export type LastFull = { print: BuildPrint; at: string; /** after-store.ts mark, when that build's parts all ran ok. */ after?: import("./after-store").AfterMark | null } | null;
 
 export function quickDecision(last: LastFull, cur: BuildPrint | null, now: number): { skip: true; why: string } | { skip: false; why: string } {
   if (!cur || PRINT_KEYS.some(k => cur[k] == null)) return { skip: false, why: "the newest ids could not be read" };
