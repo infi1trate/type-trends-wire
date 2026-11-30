@@ -29,22 +29,26 @@ export function Placeholder({ shapes, className = "" }: { shapes: readonly Shape
   })}</div>;
 }
 
-/** C1 · a failed or over-limit read tries once more by itself after this long, the slot keeping its placeholder meanwhile; only a second
- *  failure shows the failed line (a cold server's first reads can miss the reader limit once and answer a moment later). */
+/** C1 · a failed or over-limit read tries again by itself, the slot keeping its placeholder meanwhile: once after LATER_RETRY_MS and
+ *  once more after the second wait; only a third failure shows the failed line (a cold server's first reads can miss the reader limit
+ *  and answer a moment later). 30 Nov: on two servers that had just started, the front page's reads failed twice within 1.2 s and
+ *  the page was its header and footer; a cold server can need a few seconds, not one. */
 export const LATER_RETRY_MS = 1200;
-class Catch extends Component<{ children: ReactNode; onReset: () => void; failed: (retry: () => void) => ReactNode; waiting: ReactNode }, { error: boolean; retried: boolean }> {
-  override state = { error: false, retried: false };
+export const LATER_RETRIES_MS: readonly number[] = [LATER_RETRY_MS, 3000];
+class Catch extends Component<{ children: ReactNode; onReset: () => void; failed: (retry: () => void) => ReactNode; waiting: ReactNode }, { error: boolean; tries: number }> {
+  override state = { error: false, tries: 0 };
   private timer: ReturnType<typeof setTimeout> | undefined;
   static getDerivedStateFromError() { return { error: true }; }
   override componentDidCatch(e: unknown) {
-    if (!this.state.retried) { this.timer = setTimeout(() => { this.timer = undefined; this.props.onReset(); this.setState({ error: false, retried: true }); }, LATER_RETRY_MS); return; }
+    const wait = LATER_RETRIES_MS[this.state.tries];
+    if (wait != null) { this.timer = setTimeout(() => { this.timer = undefined; this.props.onReset(); this.setState(s => ({ error: false, tries: s.tries + 1 })); }, wait); return; }
     console.error("deferred section failed", e instanceof Error ? e.message.slice(0, 120) : "UnknownError");
   }
   override componentWillUnmount() { if (this.timer) clearTimeout(this.timer); }
   override render() {
     if (!this.state.error) return this.props.children;
-    if (!this.state.retried) return this.props.waiting;
-    return this.props.failed(() => { this.props.onReset(); this.setState({ error: false, retried: false }); });
+    if (this.state.tries < LATER_RETRIES_MS.length) return this.props.waiting;
+    return this.props.failed(() => { this.props.onReset(); this.setState({ error: false, tries: 0 }); });
   }
 }
 export function SectionFailed({ retry }: { retry: () => void }) {
