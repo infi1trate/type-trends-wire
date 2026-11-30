@@ -132,6 +132,11 @@ describe("rewrite check · a sentence that opens with On is not the brand On", (
     expect(namesBrand("On", "A headline\nOn the page it reads well.")).toBe(false);
     expect(namesBrand("On", "The running brand On changed its hero.")).toBe(true);
     expect(namesBrand("On", "Vercel, On and Netlify all do it.")).toBe(true);
+    // Waves 3 and 4 brought more brands named with ordinary words.
+    expect(namesBrand("Plain", "Plain buttons replaced the gradient ones.")).toBe(false);
+    expect(namesBrand("Plain", "Linear and Plain both dropped the hero video.")).toBe(true);
+    expect(namesBrand("Remote", "It changed. Remote teams are the headline's subject now.")).toBe(false);
+    expect(namesBrand("Ghost", "The publishing brand Ghost moved to a serif.")).toBe(true);
     expect(namesBrand("On", "Only one does.")).toBe(false);
     expect(namesBrand("Vercel", "Vercel changed its hero.")).toBe(true);   // an ordinary brand counts wherever it stands
   });

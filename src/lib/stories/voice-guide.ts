@@ -124,7 +124,10 @@ export function factDates(facts: unknown): Set<string> {
   return out;
 }
 /** Brand names that are also ordinary words a sentence can open with ("On all three homepages…" is not the shoe brand On). */
-export const ORDINARY_WORD_BRANDS: ReadonlySet<string> = new Set(["On", "Now", "Here"]);
+export const ORDINARY_WORD_BRANDS: ReadonlySet<string> = new Set(["On", "Now", "Here",
+  // Panel waves 3 and 4 (Nov 2026): tracked brands whose names are ordinary words a sentence can open with.
+  "Remote", "Brave", "Prose", "Twist", "Tally", "Polar", "Bolt", "Duo", "Ash", "Thursday", "Stoic", "Mosaic", "Vouch",
+  "Native", "Finch", "Fabulous", "Elevate", "Plane", "Plain", "Gem", "Ghost", "Punch", "Cargo", "Outreach", "Fleet", "Mural", "Otter"]);
 /** Whether `t` names the brand `x` as a whole word. For an ordinary-word brand, an occurrence that opens a sentence (the start of a
  *  part, or after . ! ? :) does not count: it is the word, not the brand. 27 Nov: two rewrites were refused for "adding" or "dropping"
  *  the brand On because the old or the new text began a sentence with "On". Pure. */
