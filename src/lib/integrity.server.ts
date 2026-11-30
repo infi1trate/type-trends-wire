@@ -19,15 +19,18 @@ const key = (d: string, p: string | null | undefined, v: string | null | undefin
 
 /** Live captures per domain|page|viewport for these domains (signals read by JSON path; AI tags merged where asked). */
 export async function liveCaptures(db: Db, domains: string[], tagDomains: ReadonlySet<string>, sectorOf: ReadonlyMap<string, string>): Promise<Map<string, Capture[]>> {
-  const ids: number[] = [];
-  for (let i = 0; i < domains.length; i += 25) {
+  // Story build room · the id lists of each 25-domain group are read side by side (at most six at once), not one group after another.
+  const groups = Array.from({ length: Math.ceil(domains.length / 25) }, (_, i) => domains.slice(i * 25, i * 25 + 25));
+  const ids = (await (await import("./stories/load-plan")).bounded(groups, 6, async group => {
+    const got: number[] = [];
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from("library_snapshots").select("id").eq("source", "live").in("domain", domains.slice(i, i + 25)).order("id").range(from, from + 999);
+      const { data, error } = await db.from("library_snapshots").select("id").eq("source", "live").in("domain", group).order("id").range(from, from + 999);
       if (error) throw error;
-      ids.push(...((data ?? []) as { id: number }[]).map(r => r.id));
+      got.push(...((data ?? []) as { id: number }[]).map(r => r.id));
       if (!data || data.length < 1000) break;
     }
-  }
+    return got;
+  })).flat();
   const rows: SnapRow[] = [], chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100));
   for (let i = 0; i < chunks.length; i += 6) // at most six requests at once
     for (const { data, error } of await Promise.all(chunks.slice(i, i + 6).map(c => db.from("library_snapshot_fields").select(SNAP).in("id", c)))) {

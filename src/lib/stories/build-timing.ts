@@ -1,0 +1,43 @@
+// Story build room · where a full build's time goes. Pure: a clock in, milliseconds per phase out, plus the phases still open (a build
+// cut off by its deadline says where it was). Stored in the story-build finish row's detail as `ms`, on success and on a time-out.
+export const LOAD_PHASES = ["runs", "events", "checks", "wire", "sites_history", "texts", "census", "quiet", "steady"] as const;
+export const BUILD_PHASES = ["load", ...LOAD_PHASES, "calls", "candidates", "store", "sheets", "writer"] as const;
+export type BuildPhase = (typeof BUILD_PHASES)[number];
+export type BuildTiming = { ms: Partial<Record<BuildPhase, number>>; open: BuildPhase[]; first: Partial<Record<BuildPhase, number>>; clock: () => number };
+
+export const newTiming = (clock: () => number = Date.now): BuildTiming => ({ ms: {}, open: [], first: {}, clock });
+
+/** Times one phase: wall time from its first start to its last end (parts of one phase run side by side count once); without a timing object it only runs the work. */
+export async function timed<T>(t: BuildTiming | undefined, phase: BuildPhase, work: () => PromiseLike<T> | T): Promise<T> {
+  if (!t) return await work();
+  const s = (t.first[phase] ??= t.clock());
+  t.open.push(phase);
+  try { return await work(); } finally {
+    t.ms[phase] = Math.max(t.ms[phase] ?? 0, t.clock() - s);
+    const i = t.open.indexOf(phase); if (i >= 0) t.open.splice(i, 1);
+  }
+}
+
+/** The finish row's `ms`: every finished phase in milliseconds, `total`, and `in` (the phases open when it was written: a time-out's place). */
+export function timingDetail(t: BuildTiming | undefined, startedAt: number, now: number): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const p of BUILD_PHASES) { const v = t?.ms[p]; if (v != null) out[p] = Math.round(v); }
+  out["total"] = Math.round(now - startedAt);
+  if (t?.open.length) out["in"] = [...new Set(t.open)].join(", ");
+  return out;
+}
+
+/** Story build room · how much room a full build needs before it is started: the slowest core (all but the writer and the desks' sheets,
+ *  which stop at their own deadlines) of the last BUILD_NEED_RUNS full builds plus BUILD_NEED_MARGIN_MS, never under BUILD_NEED_FLOOR_MS. */
+export const BUILD_NEED_FLOOR_MS = 8_000, BUILD_NEED_MARGIN_MS = 2_000, BUILD_NEED_RUNS = 5;
+export const buildCoreMs = (ms: Record<string, unknown> | null | undefined): number | null => {
+  const n = (k: string) => (typeof ms?.[k] === "number" ? (ms[k] as number) : 0);
+  return typeof ms?.["total"] === "number" && !ms["in"] ? Math.max(0, n("total") - n("writer") - n("sheets")) : null;
+};
+/** `recent`: the `ms` of finished full builds, newest first (a cut-off build's `ms` carries `in` and does not count). */
+export function buildNeedMs(recent: readonly (Record<string, unknown> | null | undefined)[]): number {
+  const cores = recent.map(buildCoreMs).filter((x): x is number => x != null).slice(0, BUILD_NEED_RUNS);
+  return Math.max(BUILD_NEED_FLOOR_MS, cores.length ? Math.max(...cores) + BUILD_NEED_MARGIN_MS : 0);
+}
+/** A full build is started only when the room left covers what it needs. */
+export const roomFor = (leftMs: number, needMs: number) => leftMs >= needMs;

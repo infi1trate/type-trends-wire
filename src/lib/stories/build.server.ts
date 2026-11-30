@@ -25,6 +25,8 @@ import { triedWriter, writeStories, writerIO, type WriterIO, type WriteResult } 
 import { AI_MODELS } from "../ai-models";
 import type { Ctx } from "./candidates";
 import { carouselEventIds, isShowcaseSector } from "../carousel";
+import { buildNeedMs, newTiming, roomFor, timed, timingDetail, type BuildTiming } from "./build-timing";
+import { desktopOf, pagesSideBySide } from "./load-plan";
 import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/review";
 
 /** Hard time budget for a build called at the end of a job; the rest waits for the next run. */
@@ -44,7 +46,7 @@ export type LineRow = { story_id: string; why_line: string; why_model: string; w
 /** A stored story with the editor's edits applied (state, and the shown text a fold compares against). */
 export type ExistingShown = Existing & Partial<Pick<ShownStory, "headline" | "deck" | "facts" | "source_ids">>;
 export type BuildDeps = {
-  load: (o: { days: number; allRuns: boolean; realRunIds: number[] }) => Promise<BuildInput>; existing: (sinceIso: string) => Promise<ExistingShown[]>; insert: (rows: StoryRowOut[]) => Promise<number>; why?: WhyWriter | null;
+  load: (o: { days: number; allRuns: boolean; realRunIds: number[]; timing?: BuildTiming }) => Promise<BuildInput>; existing: (sinceIso: string) => Promise<ExistingShown[]>; insert: (rows: StoryRowOut[]) => Promise<number>; why?: WhyWriter | null;
   /** The editor's headline calls for these events (stored, rule pass, model inside the budget); merged over the loaded calls. */
   calls?: (events: EventRow[], deadline: number, carousel?: ReadonlySet<number>) => Promise<Record<number, { call: string; reason: string }>>;
   /** Append the fold corrections (one brand, one story) as `correct` edits; returns how many were written. */
@@ -86,7 +88,8 @@ export type BuildDeps = {
 };
 export type BuildOptions = { dev?: boolean; days?: number; allRuns?: boolean; budgetMs?: number; aiPerBuild?: number; realRunIds?: number[]; now?: () => number;
   /** U4 · the desk asking now: a run that writes nothing, whose pitch answers say "would run" instead of "ran". */ pitchDry?: boolean;
-  /** When the writer must stop starting calls (absolute ms); default the build's own budget. */ writeDeadline?: number; writerPerBuild?: number; writeLimit?: number };
+  /** When the writer must stop starting calls (absolute ms); default the build's own budget. */ writeDeadline?: number;
+  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; writerPerBuild?: number; writeLimit?: number };
 export type BuildResult = { ok: true; /** P2 · stage changes and crossovers recorded as "more homepages read, not a change" (never built). */ more_read?: string[]; desks?: ReviewSummary; sheets?: number; checks_recorded?: number; retired_reread?: number; pitched?: number; skipped?: "dev" | "held"; kept_crops?: number; retired_reversed?: number; folded?: number; considered: number; inserted: number; published: number; held: number; why_lines: number; timed_out: boolean; news_kept: number; news_dropped: number; news_drops?: import("./candidates").NewsDrops; numbered?: number; plan?: Planned[]; texts?: Pick<WriteResult, "written" | "checked" | "calls" | "skipped"> & { rows?: WriteResult["rows"] } };
 
 /** N2 · a story the engine would run is stored held, awaiting review: standards, then the editor in chief, release it through the door.
@@ -114,7 +117,8 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const empty = { considered: 0, inserted: 0, published: 0, held: 0, why_lines: 0, timed_out: false, news_kept: 0, news_dropped: 0 };
   if (o.dev) return { ok: true, skipped: "dev", ...empty };
   const clock = o.now ?? Date.now, start = clock(), budget = o.budgetMs ?? BUILD_BUDGET_MS, days = o.days ?? BUILD_DAYS;
-  const raw = await deps.load({ days, allRuns: !!o.allRuns, realRunIds: o.realRunIds ?? [] });
+  const T = o.timing;
+  const raw = await timed(T, "load", () => deps.load({ days, allRuns: !!o.allRuns, realRunIds: o.realRunIds ?? [], ...(T ? { timing: T } : {}) }));
   const integrityOut = confirmedInput(raw).unconfirmed;
   // E2e: the verdicts are stored first (every tape surface reads them), then only the passing part of each change goes on (integrity.ts).
   const checksRecorded = raw.checks && deps.recordChecks ? await deps.recordChecks(raw.checks).catch(() => 0) : 0;
@@ -122,10 +126,10 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   // Headline calls first (they decide which headline changes count), inside a third of the budget; failures leave the change uncounted.
   const kinds = new Map(loaded.sites.map(x => [x.domain, x.kind ?? null]));
   const rotating = carouselEventIds(loaded.events, new Set(loaded.carousel ?? []));
-  const fresh = deps.calls ? await deps.calls(loaded.events.filter(e => siteKind(e.domain, kinds.get(e.domain)) === "standard"), start + budget / 3, rotating).catch(() => ({})) : {};
+  const fresh = deps.calls ? await timed(T, "calls", () => deps.calls!(loaded.events.filter(e => siteKind(e.domain, kinds.get(e.domain)) === "standard"), start + budget / 3, rotating).catch(() => ({}))) : {};
   const input: BuildInput = { ...loaded, calls: { ...(loaded.calls ?? {}), ...fresh } };
   const existing = await deps.existing(new Date(Date.parse(input.now) - (days + 30) * 864e5).toISOString());
-  const { candidates, ctx, newsDropped, newsKept, newsDrops, reversed, reversedIdentity, follows, moreRead, notNew, notSteady } = allCandidates(input);
+  const { candidates, ctx, newsDropped, newsKept, newsDrops, reversed, reversedIdentity, follows, moreRead, notNew, notSteady } = await timed(T, "candidates", () => allCandidates(input));
   const allShare = (k: string) => ctx.row(ctx.cur, canonical(k))?.current_share ?? null;
   const tracked = new Set(input.sites.map(s => s.domain));
   // One brand, one story: a later change to a brand with a published story in the window becomes a correction to that story.
@@ -161,7 +165,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
     const ok = await deps.recordCensus(census.map(p => ({ ...p.census!, story_id: p.id }))).then(() => true, () => false);
     if (!ok) { const drop = new Set(census.map(p => p.id)); rows = rows.filter(r => !drop.has(r.id)); }
   }
-  const inserted = rows.length ? await deps.insert(rows) : 0;
+  const inserted = rows.length ? await timed(T, "store", () => deps.insert(rows)) : 0;
   const linesLater = later.length && deps.insertLines ? await deps.insertLines(later) : 0;
   // Numbers come after the insert so a story is numbered once it is published; a failure here never fails the build (the next build retries).
   const numbered = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0;
@@ -181,20 +185,21 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
     desks = await deps.review({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined);
     if (desks?.released.length) { numberedAfter = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0; keptAfter = deps.keepCrops ? await deps.keepCrops().catch(() => 0) : 0; }
   }
-  const sheets = deps.sheets && DESKS_ON ? await deps.sheets({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined) : undefined;
+  const sheets = deps.sheets && DESKS_ON ? await timed(T, "sheets", () => deps.sheets!({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined)) : undefined;
   // The writer comes last: every story above is already stored with its template text, so nothing waits on it and a failure changes nothing.
   let texts: BuildResult["texts"];
-  if (deps.writer && deps.toWrite) {
+  const writerIo = deps.writer, toWrite = deps.toWrite;
+  if (writerIo && toWrite) await timed(T, "writer", async () => {
     try {
       const fresh = plan.filter(p => p.status === "published" && p.type !== "launch").sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).map(p => p.id);
-      const stories = await deps.toWrite(fresh, o.writeLimit ?? 12);
+      const stories = await toWrite(fresh, o.writeLimit ?? 12);
       // E2c: the count and base behind each share the writer may cite (one read for the stories being written; none = the share alone).
       const { jobs, src } = await writerJobs(stories, input, ctx, deps, clock);
-      const r = await writeStories(jobs, deps.writer, { names: src.known }, { deadline: o.writeDeadline ?? start + budget, now: clock, ...(o.writerPerBuild != null ? { perBuild: o.writerPerBuild } : {}) });
+      const r = await writeStories(jobs, writerIo, { names: src.known }, { deadline: o.writeDeadline ?? start + budget, now: clock, ...(o.writerPerBuild != null ? { perBuild: o.writerPerBuild } : {}) });
       texts = { written: r.written, checked: r.checked, calls: r.calls, skipped: r.skipped, rows: r.rows };
       if (r.written && deps.writtenSheets) await deps.writtenSheets(r.rows.flatMap(x => { const j = jobs.find(y => y.story.id === x.story_id); return j ? [{ story_id: x.story_id, sheet: j.facts }] : []; })).catch(() => 0);
     } catch { texts = { written: 0, checked: 0, calls: 0, skipped: 0 }; }
-  }
+  });
   return { ok: true, ...(desks ? { desks } : {}), ...(sheets != null ? { sheets } : {}), checks_recorded: checksRecorded, numbered: numbered + numberedAfter, ...(deps.pitches ? { pitched } : {}), kept_crops: kept + keptAfter, ...(texts ? { texts } : {}), retired_reversed: retired, ...(deps.retireRereads ? { retired_reread: reread } : {}), folded, considered: candidates.length, inserted, published: plan.filter(p => p.status === "published").length, held: plan.filter(p => p.status === "held").length, why_lines: lines.size + linesLater, timed_out: timedOut || clock() - start > budget, news_kept: newsKept, news_dropped: newsDropped, news_drops: newsDrops, ...(moreRead?.length ? { more_read: moreRead.map(m => `${m.id}: ${m.reason} (${m.earlier.read ?? "?"} homepages read in run ${m.earlier.run}, ${m.later.read ?? "?"} in run ${m.later.run})`) } : {}), ...(notNew?.length ? { not_new: notNew.map(m => `${m.id}: ${m.reason}${m.quarter ? ` (${m.quarter.q}: ${(m.quarter.share * 100).toFixed(1)}% of ${m.quarter.read} homepages read)` : ""}`) } : {}), ...(notSteady?.length ? { not_steady: notSteady.map(m => `${m.id}: ${m.reason} (${m.field}, ${m.scope})`) } : {}), plan };
 }
 
@@ -225,16 +230,25 @@ export function factSource(input: BuildInput, ctx: Ctx, bases: ReadonlyMap<strin
 
 // ---- Real I/O ---------------------------------------------------------------------------------------------------
 const HIST = "domain,quarter,sector,captured_at,theme,h1_family,webfont,h1_tracking,css_features,frameworks,hero_media,ai_tags,h1_size_px,cta_radius_bucket,whitespace_ratio";
-async function pages<T>(f: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 500) {
-  const out: T[] = [];
-  for (let from = 0; from < 50000; from += size) { const { data, error } = await f(from, from + size - 1); if (error) throw error; out.push(...(data ?? [])); if (!data || data.length < size) break; }
-  return out;
-}
+/** Story build room · range reads go three pages side by side (same rows, same order, same 50,000 cap: load-plan.ts). */
+const pages = <T,>(f: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 500) => pagesSideBySide<T>(f, size);
 
-export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number }): Promise<BuildInput> {
+export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming }): Promise<BuildInput> {
+  const T = o.timing;
   const { supabaseAnon } = await import("../mcp/supabase");
   const db = supabaseAnon(), now = o.now ?? Date.now(), since = new Date(now - o.days * 864e5).toISOString();
   // Real runs, newest first: the latest three (tiers read the two before the latest) plus the gap partner for shifts and crossovers.
+  // Story build room · nothing below waits for what it does not read: library_events is read once (every viewport; its desktop part is the
+  // build's events, load-plan.ts desktopOf), and the checks (6 s of 12 at 566 brands) and the census start at once beside the other reads.
+  // A failed read still fails the build when it is awaited (fail closed); the early catch only keeps an unawaited failure from escaping.
+  const early = <X,>(p: Promise<X>) => { p.catch(() => undefined); return p; };
+  const allEventsP = early(timed(T, "events", () => pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never)));
+  // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
+  // build (fail closed: no change reaches a story unchecked).
+  const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => (await import("../integrity.server")).computeChecks(db, ev))));
+  // E2g: the census captures and stored counts (a failure means no census this build; everything else is unaffected).
+  const censusP = early(timed(T, "census", async () => (await import("../census.server")).censusInput(db, now).catch(() => null)));
+  const runsP = early(timed(T, "runs", async () => {
   const realRuns = (await fetchRealRuns(db, { extra: o.realRunIds })).map(r => ({ id: r.id, computed_at: r.at, step: r.step ?? null })).reverse();
   const pair = comparisonPair(realRuns.map(r => ({ id: r.id, at: r.computed_at, step: r.step })));
   const inWindow = realRuns.filter(r => r.computed_at >= since), pick = o.allRuns ? realRuns.slice(0, inWindow.length + 1) : realRuns.slice(0, 3);
@@ -249,23 +263,25 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
       for (const r of run?.rows ?? []) { const q = got.get(`${r.dimension}:${r.value}|${r.scope}`); if (q !== undefined) r.quarters = q; }
     }
   }
-  const latest = chosen.at(-1)?.id ?? null;
+  return { runs, chosen };
+  }));
   const [historyRows, alerts, wire, launches, sites, now_, archive, setters, rebrands] = await Promise.all([
     // From REVERSAL_DAYS before the window, so a change back inside the window finds the change it reverses (reversal.ts).
     // library_events itself (the feed view keeps only the latest 200 rows, which a busy day overruns); sector comes from library_sites.
-    pages<EventRow>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").eq("viewport", "desktop").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never),
-    db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,ref").eq("source_kind", "alert").gte("published_at", since).order("id").limit(500),
-    pages<BuildInput["wire"][number]>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", since).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never),
+    allEventsP.then(ev => desktopOf(ev) as EventRow[]),
+    timed(T, "wire", () => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,ref").eq("source_kind", "alert").gte("published_at", since).order("id").limit(500)),
+    timed(T, "wire", () => pages<BuildInput["wire"][number]>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", since).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never)),
     // PH1 · only launches over the line (votes floor and slug's beat, launches.ts) are candidates; the rest stay wire items.
-    db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,votes,topics").eq("source_kind", "producthunt").gte("published_at", since).order("id").limit(200)
-      .then(async r => ({ ...r, data: r.data ? r.data.filter((await import("../launches")).onTheLine) : r.data })),
-    pages<{ domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null }>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never),
-    readHistory<SiteRow & { captured_at: string | null }>(db, HIST, { now: true }),
-    readHistory<SiteRow>(db, HIST, { now: false }),
-    latest == null ? Promise.resolve({ data: [], error: null }) : db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"),
-    import("../rebrands.server").then(m => m.rebrandRows()),
+    timed(T, "wire", () => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,votes,topics").eq("source_kind", "producthunt").gte("published_at", since).order("id").limit(200)
+      .then(async r => ({ ...r, data: r.data ? r.data.filter((await import("../launches")).onTheLine) : r.data }))),
+    timed(T, "sites_history", () => pages<{ domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null }>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never)),
+    timed(T, "sites_history", () => readHistory<SiteRow & { captured_at: string | null }>(db, HIST, { now: true })),
+    timed(T, "sites_history", () => readHistory<SiteRow>(db, HIST, { now: false })),
+    timed(T, "sites_history", async (): Promise<{ data: { domain: string; rank: number }[] | null; error: unknown }> => { const latest = (await runsP).chosen.at(-1)?.id ?? null; return latest == null ? { data: [], error: null } : await db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"); }),
+    timed(T, "sites_history", () => import("../rebrands.server").then(m => m.rebrandRows())),
   ]);
   for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
+  const { runs } = await runsP;
   // I3b: changes count only for brands tracked now (an inactive brand is never a story candidate).
   // R2a: and only for panel brands; an onboarding brand's changes are stored but never enter the story queue (first-run noise).
   // R2c: and only from the moment the brand joined (panel.ts sinceJoined): a panel step must not release a new brand's onboarding
@@ -273,25 +289,19 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const sectorOf = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.sector]));
   const joinedAt = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.panel_since as string]));
   const history = (await import("../panel")).sinceJoined(historyRows, joinedAt).map(e => ({ ...e, sector: sectorOf.get(e.domain) ?? null })), events = history.filter(e => e.detected_at >= since);
-  // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
-  // build (fail closed: no change reaches a story unchecked).
-  const checkEvents = await pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never);
-  const checks = await (await import("../integrity.server")).computeChecks(db, checkEvents);
-  const [texts, calls, carousel, census] = await Promise.all([
-    (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])),
-    (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({})),
+  const textsP = Promise.all([
+    timed(T, "texts", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]))),
+    timed(T, "texts", async () => (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({}))),
     // E2c: snapshots whose first screen is a carousel (a failure reads as none: changes are judged as before).
-    (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>()),
-    // E2g: the census captures and stored counts (a failure means no census this build; everything else is unaffected).
-    (await import("../census.server")).censusInput(db, now).catch(() => null),
+    timed(T, "texts", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>())),
   ]);
   const h = new Map(now_.map(r => [r.domain, r]));
   const dec = <W extends { title: string; excerpt: string | null }>(w: W): W => ({ ...w, title: decodeEntities(w.title), excerpt: w.excerpt ? decodeEntities(w.excerpt) : null });
   // W1b: the quiet change's inputs (a failure means no quiet candidates this build; everything else is unaffected).
-  const quiet = await quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[]).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null);
+  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[]).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
   // W3a Part E · the steadiness of each AI-read field a crossover or stage change would rest on, between the build's two runs (only
   // for the pairs that pass every other check). A failed read means none known this build (logged; the other rules still apply).
-  const unsteady = await (async () => {
+  const unsteadyP = timed(T, "steady", () => (async () => {
     const { context: ctxOf, steadyNeeds } = await import("./candidates");
     const c = ctxOf({ now: new Date(now).toISOString(), runs, events: [], rebrands: [], alerts: [], wire: [], launches: [], sites: [], archive: [], trendsetters: [] });
     const needs = steadyNeeds(c);
@@ -299,7 +309,8 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     const { steadyFor } = await import("./steady.server");
     const got = await steadyFor(db, needs, sectorOf, c.pair.earlier.at, c.pair.latest.at);
     return got.filter(x => !x.steady).map(x => ({ field: x.field, scope: x.scope, changed: x.changed, both: x.both }));
-  })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; });
+  })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; }));
+  const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
   return {
     unsteady,
     now: new Date(now).toISOString(), events, history, runs,
@@ -555,7 +566,7 @@ export async function buildStories(o: BuildOptions & { withAi?: boolean } = {}):
 
 /** Wrapped call at the end of a job: never throws, never fails the job, skips when the job already used most of its time. */
 // Scheduled calls answer within CALL_BUDGET_MS (jobs/steps.ts); the build only uses what is left of it.
-const JOB_LIMIT_MS = CALL_BUDGET_MS, MIN_INTERVAL_MS = 120_000;
+const JOB_LIMIT_MS = CALL_BUDGET_MS, MIN_INTERVAL_MS = 120_000, ROWS_MS = 3_000;
 let lastRun = 0;
 /** `limitMs`: the call's own limit from `jobStartedAt` when shorter than CALL_BUDGET_MS (T1 · the follow-ups pass works after it has
  *  answered and has less time). Every deadline below is measured from it. Returns the build's run note (null when it did not run). */
@@ -564,7 +575,9 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
   const studies = (j: string, t: number, l: number) => tailWork(j, t, l, tailUntil);
   try {
     const now = Date.now(), left = LIMIT - (now - jobStartedAt) - 10_000;
-    if (left < 5000 || now - lastRun < MIN_INTERVAL_MS) { await studies(job, jobStartedAt, LIMIT); return null; }
+    // Story build room · a build with too little room is no longer dropped without a word: it is checked and recorded "not run" (below).
+    // Only when not even the quick check and its rows fit (under ROWS_MS before the limit) does it return at once.
+    if (LIMIT - (now - jobStartedAt) < ROWS_MS || now - lastRun < MIN_INTERVAL_MS) { await studies(job, jobStartedAt, LIMIT); return null; }
     lastRun = now;
     const budgetMs = Math.min(BUILD_BUDGET_MS, left), writeDeadline = jobStartedAt + LIMIT - 8000;
     // N4c · the build's own run row (its duration in each job is what health and /desk read).
@@ -582,13 +595,24 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
       await studies(job, jobStartedAt, LIMIT);
       return qnote;
     }
-    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
+    // Story build room · started only when the room left covers the slowest recent build plus a margin (build-timing.ts); otherwise an
+    // ok "not run" row with the seconds left and needed, owed first place in the next follow-ups slot (wire-followups.ts buildOwed).
+    const need = buildNeedMs(await recentBuildMs(qdb));
+    if (!roomFor(Math.max(0, left), need)) {
+      const nnote = `${job} · not run: ${(Math.max(0, left) / 1000).toFixed(1)} s left, needs ${(need / 1000).toFixed(1)} s`;
+      await run.finish(true, nnote, { why: quick.why, not_run: true, owed: true, left_ms: Math.max(0, left), need_ms: need });
+      await studies(job, jobStartedAt, LIMIT);
+      return nnote;
+    }
+    const timing = newTiming(), tb = Date.now();
+    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
+    const ms = timingDetail(timing, tb, Date.now());
     if (r) console.info("story build", job, { inserted: r.inserted, published: r.published, held: r.held, texts: r.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null });
     else console.warn("story build timed out", job);
     const note = r?.skipped === "held" ? `${job} · held: job_hold on stories` : r ? `${job} · ${r.inserted} new, ${r.published} published, ${r.held} held${r.sheets != null ? `, ${r.sheets} sheets` : ""}` : `${job} · timed out after ${Math.round((Date.now() - now) / 1000)} s (${Math.round(budgetMs / 1000)} s left when it started)`;
     // Writer pass · the writer's counts go in the detail, so a starved writer reads as skipped, not silence.
     const texts = r?.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null;
-    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts } : { why: quick.why, texts });
+    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms } : { why: quick.why, texts, ms, ...(r ? {} : { owed: true }) });
     // E3b: the front page's tape and card pictures come from records this build writes now, not from live reads per visit.
     if (r && r.skipped !== "held") await (await import("../records/refresh.server")).writeFrontRecords(job, jobStartedAt + LIMIT - 5000);
     // N1 · the state history: what this build and its writers stored, recorded as states (at most every five minutes; never fails the job).
@@ -596,6 +620,11 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
     await studies(job, jobStartedAt, LIMIT);
     return note;
   } catch (e) { console.error("story build failed", job, e instanceof Error ? e.message.slice(0, 80) : "UnknownError"); return null; }
+}
+/** Story build room · the `ms` of the last full builds' finish rows, newest first (an unreadable list reads as none: the floor applies). */
+async function recentBuildMs(db: Admin): Promise<Record<string, unknown>[]> {
+  const { data } = await db.from("job_runs").select("detail").eq("job", "story-build").eq("phase", "finish").eq("ok", true).not("detail->ms->total", "is", null).order("id", { ascending: false }).limit(10);
+  return ((data ?? []) as { detail: { full?: boolean; ms?: Record<string, unknown> } | null }[]).filter(x => x.detail?.full && x.detail.ms).map(x => x.detail!.ms!);
 }
 async function otherBuildFirst(id: number): Promise<boolean> {
   try {

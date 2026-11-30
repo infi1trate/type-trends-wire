@@ -36,7 +36,11 @@ export function firstStep(now: number): FollowupStep {
 /** Both steps, the first step's first. */
 /** D1b · `held`: the story build is on hold (it only checks the hold and runs its writers' tail with what is left), so the sweep goes
  *  first in every slot and leaves it HELD_BUILD_ROOM_MS instead of BUILD_ROOM_MS. */
-export const stepOrder = (now: number, held = false, urgent = false): FollowupStep[] => (!held && !urgent && firstStep(now) === "story build" ? ["story build", "records sweep"] : ["records sweep", "story build"]);
+/** Story build room · `owed`: the last story build timed out or was not started for lack of room; it then goes first whatever the slot's
+ *  parity and whether a sweep is urgent (so an urgent sweep never goes first two slots running while a build is owed), unless held. */
+export const stepOrder = (now: number, held = false, urgent = false, owed = false): FollowupStep[] => (!held && (owed || (!urgent && firstStep(now) === "story build")) ? ["story build", "records sweep"] : ["records sweep", "story build"]);
+/** The newest story-build finish row says whether a build is owed (its detail's `owed`, written on a time-out and on "not run"). */
+export const buildOwed = (lastFinish: { detail?: unknown } | null | undefined): boolean => !!lastFinish && typeof lastFinish.detail === "object" && lastFinish.detail !== null && (lastFinish.detail as Record<string, unknown>)["owed"] === true;
 /** D1c · a stored page past its limit, or passing it before the next pass, is waiting: the sweep goes first in any slot and may take up
  *  to this long (the story build yields, as it does when held, and gets what is left). */
 export const URGENT_SWEEP_MS = 20_000;
