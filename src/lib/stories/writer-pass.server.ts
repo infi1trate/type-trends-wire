@@ -23,6 +23,10 @@ export type WriterPassResult = { ran: boolean; note: string; story: string | nul
 let emptyCache: { print: wp.QueuePrint; at: number } | null = null;
 export const resetWriterPassCache = () => { emptyCache = null; };
 
+/** Cheap (four newest-row reads): whether the writer pass may have work, i.e. its queue was not found empty against the same print. */
+export async function writerOwed(deps: Pick<WriterPassDeps, "print">, now: () => number = Date.now): Promise<boolean> {
+  return !wp.emptyStillGood(emptyCache, await deps.print(), now());
+}
 export async function runWriterPassWith(deps: WriterPassDeps, t0: number, now: () => number = Date.now): Promise<WriterPassResult> {
   const out: WriterPassResult = { ran: false, note: "queue empty", story: null, calls: 0 };
   let open: { finish: (ok: boolean, note: string, detail?: unknown) => Promise<void> } | null = null;

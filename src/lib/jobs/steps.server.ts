@@ -1,5 +1,6 @@
 // Follow-up step queue IO: queue a run's remaining work, and advance one step per scheduled call within its budget.
 // The store is injectable so tests run in memory; the default uses the service role (scheduled callbacks only).
+import { errorText } from "./long-jobs";
 import { FOLLOW_UP_START_MS, STEP_LEASE_MS, nextStep, queueRows, type StepRow } from "./steps";
 
 export type StepStore = {
@@ -12,7 +13,8 @@ export type StepStore = {
 export type StepRunner = (runKey: string) => Promise<unknown>;
 export type AdvanceResult = { step: string; run_key: string; status: "done" | "error" | "given_up" } | { idle: true; reason: "no_open_steps" | "busy" | "late_start" | "lost_claim" };
 
-const short = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).replace(/\s+/g, " ").slice(0, 280);
+// Readable for errors that are not Error instances too (a database error object read "[object Object]" on run 16's taste step).
+const short = (e: unknown) => errorText(e, 280);
 
 export async function queueFollowUps(job: string, runKey: string, steps: readonly string[], store?: StepStore): Promise<string[]> {
   const db = store ?? (await adminStepStore());
@@ -58,7 +60,10 @@ export const forecastRunners: Record<string, StepRunner> = {
   // J1 · structure records and counts from new HOME captures (no AI; resumes from its bookmark).
   // B2 · then the lead-and-lag counts and (Y1) the evidence desk's dossiers (stored site history, no AI); a failure there never fails the structure step.
   structure: async () => { const s = await (await import("../structure.server")).refreshStructure(); const leadlag = await (await import("../leadlag.server")).refreshLeadLag().catch(() => ({ ok: false, code: "leadlag_failed" })); const evidence = await (await import("../evidence/evidence.server")).buildDossiers().catch(() => ({ built: 0, error: "evidence_failed" })); return { ...s, leadlag, evidence }; },
-  taste: async () => { const { refreshTaste } = await import("../taste/refresh.server"); await refreshTaste(); return { ok: true }; },
+  // Homes with honest timing · this runner starts a step only in the first 12 s of a five-minute call that answers before its work, so the
+  // taste refresh (15–16 s at 566 brands, plus its write) was cut off on run 17. The step now hands over: the long-job chooser in quiet
+  // review passes runs the refresh for the newest ok run with the whole window (lib/jobs/long-jobs.server.ts), retried there if cut off.
+  taste: async () => ({ ok: true, handed: "review-passes" }),
   brief: async k => (await import("../forecast-brief.server")).generateWeeklyBrief(Number(k)),
   vibe: async k => (await import("../vibe.server")).computeVibe(Number(k)),
   chart: async () => (await import("../chart/chart.server")).generateChartCard(),

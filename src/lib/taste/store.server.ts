@@ -9,6 +9,16 @@ import { BRAND_NAME } from "../brand";
 // size < 1000 for wide JSON scans: each page is one statement under the anonymous role's short statement timeout.
 export async function pages<T>(f:(from:number,to:number)=>PromiseLike<{data:T[]|null;error:unknown}>,size=1000){const rows:T[]=[];for(let n=0;;n+=size){const r=await f(n,n+size-1);if(r.error)throw r.error;rows.push(...r.data??[]);if(!r.data||r.data.length<size)break;}return rows;}
 export const WIDE_PAGE=250;
+/** Wide JSON scans side by side: the id span is cut into `parts` slices read at once (each slice still pages at `size`), then the rows
+ *  are put back in the scan's own order by `order`. Same rows as one sequential scan; at 566 brands the sequential snapshot scan took 37 s. */
+export async function pagesById<T extends {id:number}>(bounds:()=>PromiseLike<{min:number|null;max:number|null}>,f:(lo:number,hi:number,from:number,to:number)=>PromiseLike<{data:T[]|null;error:unknown}>,order:(a:T,b:T)=>number,size=WIDE_PAGE,parts=6){
+  const {min,max}=await bounds();if(min==null||max==null)return [] as T[];
+  const step=Math.ceil((max-min+1)/parts),slices=Array.from({length:parts},(_,i)=>[min+i*step,Math.min(max+1,min+(i+1)*step)] as const).filter(([a,b])=>a<b);
+  const got=await Promise.all(slices.map(([lo,hi])=>pages((from,to)=>f(lo,hi,from,to),size)));
+  return got.flat().sort(order);
+}
+const idBounds=(q:()=>any)=>async()=>{const [a,b]=await Promise.all([q().order("id",{ascending:true}).limit(1),q().order("id",{ascending:false}).limit(1)]);if(a.error||b.error)throw a.error??b.error;return {min:a.data?.[0]?.id??null,max:b.data?.[0]?.id??null};};
+export const homeSnapshotBounds=(db:ReturnType<typeof supabaseAnon>,live:boolean)=>idBounds(()=>{const q=db.from("library_snapshots").select("id").eq("page_type","home").eq("viewport","desktop");return live?q.eq("source","live"):q;});
 export type TasteSite={domain:string;sector:string;captured_at:string;mode:"library"|"crawl"|"lite"|"rendered"|"image";h1:string|null;body:string|null;traits:string[];bg:string|null;fg:string|null;accent:string|null;palette:string[];theme:string|null;tags:Record<string,unknown>;note?:string};
 export function siteFromSignals(domain:string,sector:string,captured_at:string,signals:unknown,tags:unknown={},mode:TasteSite["mode"]="library"):TasteSite{
   const fp=fingerprint(signals), s=obj(signals), t=obj(tags), valid=t['low_confidence']!==true&&!t['blocked_reason']&&Number(t['confidence']??1)>=.4?t:{};
@@ -22,7 +32,7 @@ export function siteFromSignals(domain:string,sector:string,captured_at:string,s
 export async function loadTasteSites(){
   const db=supabaseAnon();const [sites,snaps,tags,latest,extractions]=await Promise.all([
     pages(f=>db.from("library_sites").select("domain,sector").eq("active",true).order("domain").range(f,f+999)),
-    pages((f,t)=>db.from("library_snapshots").select("id,domain,captured_at,signals").eq("source","live").eq("page_type","home").eq("viewport","desktop").order("captured_at",{ascending:false}).order("id",{ascending:false}).range(f,t),WIDE_PAGE),
+    pagesById(homeSnapshotBounds(db,true),(lo,hi,f,t)=>db.from("library_snapshots").select("id,domain,captured_at,signals").eq("source","live").eq("page_type","home").eq("viewport","desktop").gte("id",lo).lt("id",hi).order("id").range(f,t),(a,b)=>b.captured_at.localeCompare(a.captured_at)||b.id-a.id),
     pages(f=>db.from("library_tags").select("snapshot_id,tags").order("snapshot_id").range(f,f+999)),
     db.from("crawl_latest").select("id").limit(1),
     pages(f=>db.from("library_ai_extraction_history").select("domain,kind,data,captured_at").eq("kind","pricing").order("captured_at",{ascending:false}).order("domain").range(f,f+999))]);

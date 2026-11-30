@@ -31,7 +31,7 @@ export async function storeSheets(db: Admin, r: ReviewCtx, deadline: number): Pr
 export type ReviewPassRun = { ran: boolean; why: string; items: string[]; ms: number; summary: import("./review").ReviewSummary | null; numbered: number; kept: number; run_id: number | null; /** PH1 · the drafts call this quiet pass made */ drafts?: string | null };
 /** One scheduled pass: not when held, when the clock is busy or another pass is open; otherwise the start row (unique five-minute slot,
  *  the chosen stories) before any work, at most two stories, then numbers and kept crops for what was released, then the finish row. */
-export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?: boolean; /** The time this pass really has (default REVIEW_PASS_MS). The scheduled pass runs after its route has answered, inside the 30 s the host keeps such work alive, and passes less. */ limitMs?: number } = {}): Promise<ReviewPassRun> {
+export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?: boolean; /** The time this pass really has (default REVIEW_PASS_MS). The scheduled pass runs after its route has answered, inside the 30 s the host keeps such work alive, and passes less. */ limitMs?: number; /** false: the drafts call is left to the long-job chooser that follows this pass (lib/jobs/long-jobs.server.ts) */ drafts?: boolean } = {}): Promise<ReviewPassRun> {
   const clock = o.now ?? Date.now, t0 = clock();
   // Every limit below is counted from the pass's own limit, so a shorter window stops the work earlier instead of being cut off by the host.
   const PASS_MS = Math.min(rp.REVIEW_PASS_MS, Math.max(10_000, o.limitMs ?? rp.REVIEW_PASS_MS)), WORK_MS = PASS_MS - (rp.REVIEW_PASS_MS - rp.REVIEW_WORK_MS);
@@ -73,7 +73,7 @@ export async function runReviewPass(db: Admin, o: { now?: () => number; byHand?:
       out.kept = await (await import("../stories/kept-crops.server")).keepStoryCrops(db as never).catch(() => 0);
     }
     // PH1 · a quiet pass has the room the publisher's drafts call needs (re-check passed, no pass with 30 s left made them yet).
-    if (summary && !out.items.length && !o.byHand) {
+    if (summary && !out.items.length && !o.byHand && o.drafts !== false) {
       const room = PASS_MS - 4000 - (clock() - t0);
       const { DRAFTS_ROOM_MS, runDraftsIfDue } = await import("./publisher.server");
       if (room > DRAFTS_ROOM_MS) out.drafts = await runDraftsIfDue(db, { msLeft: room, held: () => import("./passes.server").then(m => m.isHeld(db, "drafts")).catch(() => true) }).catch(() => null);

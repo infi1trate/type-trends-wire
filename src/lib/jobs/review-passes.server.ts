@@ -21,16 +21,20 @@ export type ReviewPassesDeps = {
   review: (limitMs?: number) => Promise<ReviewOut>;
   /** The writer pass, given the time its window starts. Never throws. */
   writer: (t0: number) => Promise<unknown>;
+  /** Homes with honest timing · the long-job chooser (lib/jobs/long-jobs.server.ts): when given, it runs in the writer pass's place and
+   *  picks at most one of the writer pass, the Digest writer, the drafts call and the taste refresh for the rest of the window. */
+  long?: (t0: number) => Promise<string>;
   now: () => number;
 };
 /** Pure · a quiet review pass: nothing waiting, no drafts call, or review held. Not when the clock was busy or another pass ran. */
 export const quietReview = (r: Pick<ReviewOut, "why" | "items" | "drafts">) => !r.items.length && !r.drafts && (r.why === "nothing waiting" || r.why === "held");
 
 /** The work handed to the host: review inside the window, then the writer pass if review was quiet and quick. Never throws. */
-export async function afterAnswer(deps: ReviewPassesDeps): Promise<"reviewed" | "reviewed, then the writer pass" | "failed"> {
+export async function afterAnswer(deps: ReviewPassesDeps): Promise<"reviewed" | "reviewed, then the writer pass" | "reviewed, then a long job" | "failed"> {
   try {
     const t0 = deps.now(), review = await deps.review(REVIEW_AFTER_ANSWER_MS);
     if (!quietReview(review) || deps.now() - t0 > QUIET_QUICK_MS) return "reviewed";
+    if (deps.long) { await deps.long(t0); return "reviewed, then a long job"; }   // one long job, its room counted from the hand-over
     await deps.writer(t0);   // the writer's window is counted from the hand-over, not from now
     return "reviewed, then the writer pass";
   } catch { return "failed"; }
@@ -57,8 +61,10 @@ export async function handleReviewPasses(request: Request, ctx: JobContext = {})
   const why = await standDown("review-passes"); if (why) return stoodDown(why);
   const [{ supabaseAdmin }, { runReviewPass }] = await Promise.all([import("@/integrations/supabase/client.server"), import("@/lib/newsroom/review-pass.server")]);
   const { review: r, writer } = await reviewThenWriter({
-    review: limitMs => runReviewPass(supabaseAdmin, limitMs ? { limitMs } : {}) as Promise<ReviewOut>,
+    // After the answer the drafts call is the long-job chooser's (one long job per quiet pass); before it (no waitUntil) as it always was.
+    review: limitMs => runReviewPass(supabaseAdmin, limitMs ? { limitMs, drafts: false } : {}) as Promise<ReviewOut>,
     writer: async t0 => (await import("@/lib/stories/writer-pass.server")).runWriterPass(supabaseAdmin as never, t0),
+    long: async t0 => (await import("./long-jobs.server")).runLongJobPass(supabaseAdmin, t0),
     now: Date.now,
   }, ctx);
   return Response.json(r ? { ran: r.ran, why: r.why, items: r.items, ms: r.ms, writer } : { handed: true, writer }, { headers: { "cache-control": "no-store" } });

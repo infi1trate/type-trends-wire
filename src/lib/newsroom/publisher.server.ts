@@ -112,15 +112,23 @@ export type DraftsRun = { ran: boolean; why: string; call_id: number | null; kep
 /** PH1 · the drafts call when it is due: the newest issue's passing package check within the week and no drafts started for the week
  *  yet, with the room the call needs. Shared by the desk jobs and the review pass (which has the room when nothing waits for review),
  *  so a re-check that passes after Monday is followed by drafts on the next pass that can make them. Returns what it did, or null. */
-export const DRAFTS_ROOM_MS = 25_000;
-export async function runDraftsIfDue(db: Admin, o: { now?: number; msLeft: number; /** a job hold on drafts, read only once drafts are due */ held?: () => Promise<boolean> }): Promise<string | null> {
-  if (o.msLeft < DRAFTS_ROOM_MS) return null;
-  const now = o.now ?? Date.now(), weekAgo = new Date(now - 7 * 864e5 + 3600_000).toISOString();
+/** The room the drafts call needs before it starts (homes with honest timing): the publisher's drafts calls took 3.3 and 4.3 s
+ *  (desk_calls_weekly → ai_usage, 22–23 Nov), its sheet is two indexed reads; 12 s leaves the call nearly three times its longest. */
+export const DRAFTS_ROOM_MS = 12_000;
+/** Due: a passing package check this week and no drafts run logged since (two indexed reads, no model call). */
+export async function draftsDue(db: Admin, now = Date.now()): Promise<{ id: number; week: string } | null> {
+  const weekAgo = new Date(now - 7 * 864e5 + 3600_000).toISOString();
   const { data: chk } = await db.from("package_checks").select("id,week,pass").eq("test", false).gte("at", weekAgo).order("id", { ascending: false }).limit(1);
   const c = chk?.[0];
   if (!c?.pass) return null;
   const { count, error } = await db.from("desk_log").select("id", { count: "exact", head: true }).in("actor", ["publisher", "owner"]).eq("action", "data_run").eq("subject_id", "drafts").gte("at", weekAgo);
   if (error || (count ?? 0) > 0) return null;
+  return { id: c.id, week: c.week };
+}
+export async function runDraftsIfDue(db: Admin, o: { now?: number; msLeft: number; /** a job hold on drafts, read only once drafts are due */ held?: () => Promise<boolean> }): Promise<string | null> {
+  if (o.msLeft < DRAFTS_ROOM_MS) return null;
+  const c = await draftsDue(db, o.now ?? Date.now());
+  if (!c) return null;
   if (o.held && await o.held()) return null;
   const { deskDoor } = await import("../stories/desk.server");
   const started = await deskDoor("publisher", { action: "data_run", run: "drafts", summary: `Started at ${new Date().toISOString().slice(11, 16)} UTC; the result follows in its own row (none means it was cut off).` });

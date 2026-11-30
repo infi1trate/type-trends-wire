@@ -20,7 +20,9 @@ export type DigestIO = {
   insert: (row: DigestInsert) => Promise<boolean>;
 };
 export type DigestJob = { week: string; sheet: DigestSheet; hash: string; subject: string[]; fallback: DigestWritten };
-export const DIGEST_CALL_MIN_MS = 25_000;
+/** The room a Digest call needs before it starts (homes with honest timing): the three Digest calls so far took 7.8, 9.2 and 11.2 s
+ *  (reservation to stored row, 21–22 Nov); 16 s is the longest plus about 40 %. The call is aborted 2 s before the deadline. */
+export const DIGEST_CALL_MIN_MS = 16_000;
 const dayOf = (iso: string) => iso.slice(0, 10);
 const logOf = (m: DigestMeta): Attempt[] => (Array.isArray(m.log) ? (m.log as Attempt[]).filter(x => x && typeof x.model === "string") : []);
 export const callsOn = (metas: readonly DigestMeta[], day: string) => metas.filter(m => dayOf(m.created_at) === day).reduce((a, m) => a + (m.attempts ?? 0), 0);
@@ -44,7 +46,7 @@ export function owed(job: { week: string; hash: string }, metas: readonly Digest
   return planFor(spentOn(metas, job.week, job.hash)).length > 0;
 }
 export type DigestResult = { tried: string[]; rows: DigestInsert[]; calls: number; skipped: number };
-export async function writeDigests(jobs: DigestJob[], io: DigestIO, known: Known, o: { deadline: number; now?: () => number; perDay?: number }): Promise<DigestResult> {
+export async function writeDigests(jobs: DigestJob[], io: DigestIO, known: Known, o: { deadline: number; now?: () => number; perDay?: number; /** at most this many model calls in this run (the long-job pass: one; the next pass carries on from the stored rows) */ perPass?: number }): Promise<DigestResult> {
   const clock = o.now ?? Date.now, day = new Date(clock()).toISOString().slice(0, 10), cap = Math.min(o.perDay ?? DIGEST_PER_DAY, DIGEST_PER_DAY);
   const metas = await io.metas(jobs.map(j => j.week)).catch(() => null);
   const out: DigestResult = { tried: [], rows: [], calls: 0, skipped: 0 };
@@ -52,9 +54,9 @@ export async function writeDigests(jobs: DigestJob[], io: DigestIO, known: Known
   const used = callsOn(metas, day);
   // The newest week first: it is the issue on /digest.
   for (const j of [...jobs].sort((a, b) => b.week.localeCompare(a.week))) {
-    if (!owed(j, metas, clock()) || used + out.calls >= cap || o.deadline - clock() < DIGEST_CALL_MIN_MS) { out.skipped++; continue; }
+    if (!owed(j, metas, clock()) || used + out.calls >= cap || out.calls >= (o.perPass ?? Infinity) || o.deadline - clock() < DIGEST_CALL_MIN_MS) { out.skipped++; continue; }
     const prior = metas.filter(m => m.week === j.week && m.facts_hash === j.hash).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.failures ?? [];
-    const canCall = (model: string) => { if (!io.runs(model) || used + out.calls >= cap || o.deadline - clock() < DIGEST_CALL_MIN_MS) return false; out.calls++; return true; };
+    const canCall = (model: string) => { if (!io.runs(model) || used + out.calls >= cap || out.calls >= (o.perPass ?? Infinity) || o.deadline - clock() < DIGEST_CALL_MIN_MS) return false; out.calls++; return true; };
     const g = retryGuard("writer", parseDigest);
     const r = await tryModels(planFor(spentOn(metas, j.week, j.hash)), (model, failures) => g.call(io.call(model, j.sheet, failures.length ? failures : prior, AbortSignal.timeout(Math.max(1000, o.deadline - clock() - 2000)))),
       parseDigest, t => checkDigestText(t, j.sheet, j.subject, known), m => g.open() && canCall(m));
@@ -114,6 +116,8 @@ export async function runDigestWriter(job: string, deadline: number): Promise<Di
     if (deadline - now < DIGEST_CALL_MIN_MS || now - lastLook < DIGEST_LOOK_MS) return null;
     lastLook = now;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // A job hold on `digest` stops every home of the Digest writer (a failed read counts as held here: past issues must not be rewritten by mistake).
+    if (await import("../newsroom/passes.server").then(m => m.isHeld(supabaseAdmin as never, "digest")).catch(() => true)) return null;
     const today = await supabaseAdmin.from("digest_texts").select(META_COLS).gte("created_at", dayStart());
     if (today.error || callsOn((today.data ?? []) as DigestMeta[], dayStart().slice(0, 10)) >= DIGEST_PER_DAY) return null;
     const { jobs, known } = await digestJobs(now);
