@@ -104,8 +104,8 @@ export async function writerJobs(stories: FactStory[], input: BuildInput, ctx: C
   const bases = ctx.cur && keys.length && deps.bases ? await deps.bases(ctx.cur.id, keys, scopes).catch(() => new Map<string, ShareBase>()) : new Map<string, ShareBase>();
   const src = factSource(input, ctx, bases);
   const prior = deps.prior ? await deps.prior().catch(() => []) : [];
-  const { continuityLines } = await import("./voice-guide"), { brandName } = await import("../brand-names");
-  const jobs = stories.map(st => { const w = writerFacts(st, src), c = continuityLines(st, prior, clock(), d => brandName(d, null)); return { story: st, ...w, facts: c.length ? { ...w.facts, continuity: c } : w.facts }; });
+  const { continuityLines, withContinuity } = await import("./voice-guide"), { brandName } = await import("../brand-names");
+  const jobs = stories.map(st => { const w = writerFacts(st, src); return { story: st, ...w, facts: withContinuity(w.facts, continuityLines(st, prior, clock(), d => brandName(d, null))) }; });
   return { jobs, src };
 }
 
@@ -361,6 +361,14 @@ async function homeChanges(db: ReturnType<typeof import("../mcp/supabase").supab
 
 type Admin = (typeof import("@/integrations/supabase/client.server"))["supabaseAdmin"];
 /** `withAi` false: no model calls at all (dry runs and backfills). */
+/** V2 · published, numbered stories of the last 90 days, for the continuity ledger (the writer's sheet, and the same sheet stored for
+ *  the standards desk). */
+export async function priorStories(admin: Admin): Promise<import("./voice-guide").PriorStory[]> {
+  const { data } = await admin.from("stories").select("id,headline,happened_at,signal_keys,domains,status").eq("status", "published").gte("happened_at", new Date(Date.now() - 90 * 864e5).toISOString()).limit(500);
+  const rows = data ?? [], nums = new Map<string, number>();
+  for (let i = 0; i < rows.length; i += 200) { const { data: n } = await admin.from("story_numbers").select("story_id,number").in("story_id", rows.slice(i, i + 200).map(r => r.id)); for (const x of n ?? []) nums.set(x.story_id, x.number); }
+  return rows.map(r => ({ id: r.id, number: nums.get(r.id) ?? null, headline: r.headline, at: r.happened_at, signal_keys: r.signal_keys ?? [], domains: r.domains ?? [], state: r.status }));
+}
 export function dbDeps(admin: Admin, withAi = true): BuildDeps {
   return {
     load: loadInput,
@@ -394,12 +402,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
     why: null,
     writer: withAi ? writerIO(admin) : null,
     toWrite: (fresh, limit) => storiesToWrite(admin, fresh, limit, writerIO(admin).runs(AI_MODELS.writer)),
-    prior: async () => {
-      const { data } = await admin.from("stories").select("id,headline,happened_at,signal_keys,domains,status").eq("status", "published").gte("happened_at", new Date(Date.now() - 90 * 864e5).toISOString()).limit(500);
-      const rows = data ?? [], nums = new Map<string, number>();
-      for (let i = 0; i < rows.length; i += 200) { const { data: n } = await admin.from("story_numbers").select("story_id,number").in("story_id", rows.slice(i, i + 200).map(r => r.id)); for (const x of n ?? []) nums.set(x.story_id, x.number); }
-      return rows.map(r => ({ id: r.id, number: nums.get(r.id) ?? null, headline: r.headline, at: r.happened_at, signal_keys: r.signal_keys ?? [], domains: r.domains ?? [], state: r.status }));
-    },
+    prior: () => priorStories(admin),
     lineless: async limit => {
       const since = new Date(Date.now() - 30 * 864e5).toISOString();
       const [st, have] = await Promise.all([
@@ -418,7 +421,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
     pitches: async view => (await import("./pitch.server")).answerPitches(admin, view, "build"),
     awaitReview: true,
     // N4c · the job tail no longer reviews: it stores the facts sheets the review pass reads (no model call).
-    ...(withAi ? { sheets: async (r: { input: BuildInput; ctx: Ctx }, deadline: number) => (await import("../newsroom/review-pass.server")).storeSheets(admin, { ...r, bases: shareBases }, deadline) } : {}),
+    ...(withAi ? { sheets: async (r: { input: BuildInput; ctx: Ctx }, deadline: number) => (await import("../newsroom/review-pass.server")).storeSheets(admin, { ...r, bases: shareBases, prior: () => priorStories(admin) }, deadline) } : {}),
     writtenSheets: async rows => {
       const { fnv } = await import("../newsroom/golden/versions");
       const { error } = await admin.from("review_sheets").insert(rows.map(x => ({ story_id: x.story_id, hash: fnv(JSON.stringify(x.sheet)), sheet: x.sheet as never })));

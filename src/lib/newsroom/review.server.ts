@@ -10,7 +10,19 @@ import { currentDeskVersion } from "./golden/versions";
 type Stored = import("../stories/edits").StoredStory;
 
 export type Admin = (typeof import("@/integrations/supabase/client.server"))["supabaseAdmin"];
-export type ReviewCtx = { input: BuildInput; ctx: Ctx; bases?: (runId: number, keys: string[], scopes: string[]) => Promise<Map<string, ShareBase>> };
+export type ReviewCtx = { input: BuildInput; ctx: Ctx; bases?: (runId: number, keys: string[], scopes: string[]) => Promise<Map<string, ShareBase>>;
+  /** V2 · the build's reader of earlier published stories: the sheet then carries the continuity lines the writer had. */
+  prior?: () => Promise<import("../stories/voice-guide").PriorStory[]> };
+const priorOf = new WeakMap<ReviewCtx, Promise<import("../stories/voice-guide").PriorStory[]>>();
+/** The writer's sheet with the continuity lines the build gave the writer (one read of earlier stories per build context; a failed
+ *  read means none, and a text that refers back is then held by the numbers item, as before). */
+export async function withBuildContinuity<F extends object>(facts: F, s: { id: string; signal_keys: readonly string[]; domains: readonly string[] }, r: ReviewCtx): Promise<F> {
+  if (!r.prior) return facts;
+  let p = priorOf.get(r);
+  if (!p) { p = r.prior().catch(() => []); priorOf.set(r, p); }
+  const [{ continuityLines, withContinuity }, { brandName }] = await Promise.all([import("../stories/voice-guide"), import("../brand-names")]);
+  return withContinuity(facts, continuityLines(s, await p, Date.parse(r.input.now), d => brandName(d, null)));
+}
 /** Published stories are checked again only for edits made after the desks were switched on. */
 export const STANDARDS_SINCE = "2026-11-22T06:00:00Z";
 /** N4c · checklist holds this recent are checked again once when the checklist's code changes. */
@@ -45,7 +57,7 @@ export async function reviewInput(id: string, r: ReviewCtx | null, o: { asOf?: s
   if (r) {
     const keys = [...new Set(s.signal_keys.slice(0, 3).map(canonical))], scopes = [...new Set(["all", ...(s.sector ? [s.sector] : [])])];
     const bases = r.ctx.cur && keys.length && r.bases ? await r.bases(r.ctx.cur.id, keys, scopes).catch(() => new Map<string, ShareBase>()) : new Map<string, ShareBase>();
-    sheet = writerFacts(fs, factSource(r.input, r.ctx, bases)).facts;
+    sheet = await withBuildContinuity(writerFacts(fs, factSource(r.input, r.ctx, bases)).facts, fs, r);
   }
   const facts = (Array.isArray(s.facts) ? s.facts : []) as { text?: unknown; kind?: unknown; basis?: unknown; href?: unknown }[];
   const rf = facts.filter(f => typeof f.text === "string").map(f => ({ text: String(f.text), kind: typeof f.kind === "string" ? f.kind : null, basis: typeof f.basis === "string" ? f.basis : null, href: typeof f.href === "string" ? f.href : null }));
@@ -307,7 +319,7 @@ export async function sheetOf(id: string, r: ReviewCtx): Promise<ReviewInput["sh
   const fs = { id: s.id, type: s.type, headline: s.headline, deck: s.deck, facts: s.facts, sector: s.sector, signal_keys: s.signal_keys, domains: s.domains, source_ids: s.source_ids, basis: s.basis, happened_at: s.happened_at, kicker: s.kicker };
   const keys = [...new Set(s.signal_keys.slice(0, 3).map(canonical))], scopes = [...new Set(["all", ...(s.sector ? [s.sector] : [])])];
   const bases = r.ctx.cur && keys.length && r.bases ? await r.bases(r.ctx.cur.id, keys, scopes).catch(() => new Map<string, ShareBase>()) : new Map<string, ShareBase>();
-  return writerFacts(fs, factSource(r.input, r.ctx, bases)).facts;
+  return withBuildContinuity(writerFacts(fs, factSource(r.input, r.ctx, bases)).facts, fs, r);
 }
 /** N5 · a published story's newest written text with the facts sheet stored at or before it was written (service reads). */
 export async function writtenWith(id: string): Promise<ReviewInput["asWritten"]> {

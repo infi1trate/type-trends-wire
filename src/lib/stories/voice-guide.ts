@@ -105,6 +105,9 @@ export function continuityLines(s: { id: string; signal_keys: readonly string[];
     .sort((a, b) => b.p.at.localeCompare(a.p.at)).slice(0, 3)
     .map(x => `Earlier story No. ${x.p.number}, “${x.p.headline}”, covered ${x.dom.length ? x.dom.map(name).join(" and ") : "the same signal"}; refer back to it once if it fits ("the same shift as No. ${x.p.number}").`);
 }
+/** A facts sheet with its continuity lines, as the build hands it to the writer. Every later reader of the sheet (the standards
+ *  checklist's numbers item) gets the same sheet, so the "No. 90" a written text refers back to is a number on its sheet. */
+export const withContinuity = <F extends object>(facts: F, lines: readonly string[]): F & { continuity?: string[] } => (lines.length ? { ...facts, continuity: [...lines] } : facts);
 
 // V3 · A REWRITE KEEPS ITS FACTS ------------------------------------------------------------------------------------------------
 const NUM = /\d[\d,]*(?:\.\d+)?/g;

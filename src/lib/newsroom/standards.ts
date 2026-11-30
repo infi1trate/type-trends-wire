@@ -81,6 +81,8 @@ const brandOfHref = (h: string | null) => (h && /^\/brands\/([^/?#]+)/.exec(h)?.
 export function checklist(i: ReviewInput): ItemResult[] {
   const out: ItemResult[] = [];
   // 1 · numbers: the writer's own rule over headline, deck and body (the sheet; without one, the stored lines stand as the sheet).
+  // V2 · the sheet is the one the writer had, continuity lines included (review.server.ts withBuildContinuity): a text that refers back
+  // to an earlier story ("in sale mode in No. 90 as well") cites a number on its sheet. Before, the stored sheet left those lines out.
   {
     // N4c · the story's own stored facts count too: the writer's sheet replaces a stored share line with its own number for that signal
     // ("Media: 8.3% in run 13 → 17.9% in run 16" becomes "5 of 28 … (17.9%)"), which drops the earlier run's share the deck cites.
