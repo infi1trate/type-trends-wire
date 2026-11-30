@@ -190,3 +190,6 @@ export function issueOf(r: EditionRows): { edition: Edition; sheet: DigestSheet 
   const sheet = r.frozen?.sheet ?? digestSheet(p);
   return { edition: finishEdition(p, r.frozen?.hash ?? digestHash(sheet), r.texts), sheet };
 }
+
+/** Facts checks of checkDigestText: numbers, dates, quarters, brands, sectors and quotes against the sheet. Everything else is wording/voice. */
+export const isFactFailure = (f: string): boolean => /^(quote|number|date|quarter|brand|sector) not on the sheet/.test(f);
