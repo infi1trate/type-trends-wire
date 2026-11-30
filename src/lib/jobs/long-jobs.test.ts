@@ -77,6 +77,27 @@ describe("the long-job pass (fake I/O)", () => {
     expect(note).toBe("digest-writer · not run: 17.0 s left, needs 22.0 s"); expect(seen.notRun).toEqual([note]); expect(seen.ran).toEqual([]);
     expect(lj.isNotRun(note)).toBe(true);
   });
+  it("an idle writer pass (nothing it could do, no row) hands its turn to the next owed job in the same pass", async () => {
+    // 30 Nov: allowance spent, rewrites queued, the taste refresh cut off once. The writer was owed and idle on every pass and stayed first.
+    const { deps, seen } = fakeDeps({ owed: { writer: true, taste: true }, last: "taste", tasteRun: 17 }, () => 1_500);
+    deps.run = { ...deps.run, writer: async () => { seen.ran.push({ job: "writer", deadline: 0 }); return `${lj.WRITER_IDLE}no call made`; } };
+    expect(await runLongJob(deps, 0)).toBe("taste");
+    expect(seen.ran.map(r => r.job)).toEqual(["writer", "taste"]);
+  });
+  it("an idle writer with nothing else owed ends the pass; a writer that wrote keeps the pass to itself", async () => {
+    const idle = fakeDeps({ owed: { writer: true }, last: null, tasteRun: null }, () => 1_000);
+    idle.deps.run = { ...idle.deps.run, writer: async () => `${lj.WRITER_IDLE}queue empty` };
+    expect(await runLongJob(idle.deps, 0)).toBe(`${lj.WRITER_IDLE}queue empty`);
+    const wrote = fakeDeps({ owed: { writer: true, drafts: true }, last: null, tasteRun: null }, () => 1_000);
+    expect(await runLongJob(wrote.deps, 0)).toBe("writer"); expect(wrote.seen.ran.map(r => r.job)).toEqual(["writer"]);
+  });
+  it("after an idle writer the next job still needs its room: too late in the window it is recorded as not run", async () => {
+    let t = 1_000;
+    const { deps, seen } = fakeDeps({ owed: { writer: true, taste: true }, last: "taste", tasteRun: 17 }, () => t);
+    deps.run = { ...deps.run, writer: async () => { t = 9_000; return `${lj.WRITER_IDLE}no call made`; } };
+    const note = await runLongJob(deps, 0);
+    expect(note).toBe("taste-refresh · not run: 18.0 s left, needs 21.0 s"); expect(seen.notRun).toEqual([note]);
+  });
   it("nothing owed: no run, no row", async () => {
     const { deps, seen } = fakeDeps({ owed: {}, last: "writer", tasteRun: null }, () => 0);
     expect(await runLongJob(deps, 0)).toBe("nothing owed"); expect(seen.ran).toEqual([]); expect(seen.notRun).toEqual([]);

@@ -22,9 +22,16 @@ export async function runLongJob(deps: LongDeps, t0: number): Promise<string> {
   try {
     const f = await deps.facts(), job = lj.chooseLongJob(f.owed, f.last);
     if (!job) return "nothing owed";
-    const left = lj.roomLeft(t0, deps.now()), need = deps.needs(job);
-    if (left < need) { const note = lj.notRunNote(job, left, need); await deps.notRun(job, note, f); return note; }
-    return await deps.run[job](t0, t0 + lj.roomLeft(t0, t0), f);
+    const go = async (j: LongJob) => {
+      const left = lj.roomLeft(t0, deps.now()), need = deps.needs(j);
+      if (left < need) { const note = lj.notRunNote(j, left, need); await deps.notRun(j, note, f); return note; }
+      return deps.run[j](t0, t0 + lj.roomLeft(t0, t0), f);
+    };
+    const note = await go(job);
+    if (job !== "writer" || !lj.writerIdle(note)) return note;
+    // The writer had nothing it could do and left no row: the turn passes to the next owed job in this same pass.
+    const next = lj.chooseLongJob({ ...f.owed, writer: false }, f.last);
+    return next ? await go(next) : note;
   } catch (e) { const note = `long job · failed: ${lj.errorText(e, 120)}`; console.error(note); return note; }
 }
 
@@ -65,7 +72,7 @@ export function longDeps(db: Admin): LongDeps {
     },
     notRun: async (job, note, f) => { const r = await start(job, job === "taste" ? `run ${f.tasteRun}` : job); await r.finish(true, note); },
     run: {
-      writer: async t0 => (await import("../stories/writer-pass.server")).runWriterPass(db as never, t0).then(r => r.note),
+      writer: async t0 => (await import("../stories/writer-pass.server")).runWriterPass(db as never, t0).then(r => (r.ran ? r.note : `${lj.WRITER_IDLE}${r.note}`)),
       digest: async (_t0, deadline) => {
         const run = await start("digest", "digest"), { ms, lap } = lapper(Date.now);
         try {

@@ -34,6 +34,12 @@ export function chooseLongJob(owed: Partial<Record<LongJob, boolean>>, last: Lon
   for (let i = 0; i < LONG_JOBS.length; i++) { const j = LONG_JOBS[(from + i) % LONG_JOBS.length]!; if (owed[j]) return j; }
   return null;
 }
+/** The writer pass had nothing it could do (queue empty, allowance spent, backing off) and wrote no run row. Its turn is then not used
+ *  up: the pass goes on to the next owed job. 30 Nov: with the day's allowance spent and rewrites still queued, the writer was "owed"
+ *  on every pass, did nothing, left no row, and so stayed first in the rotation; the taste refresh's retry and the drafts call waited
+ *  behind it for the rest of the day. */
+export const WRITER_IDLE = "writer pass · idle: ";
+export const writerIdle = (note: string) => note.startsWith(WRITER_IDLE);
 const secs = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1);
 /** The note of a job not started for want of room (an ok row; health does not count it). */
 export const notRunNote = (job: LongJob, leftMs: number, needMs: number) => `${LONG_RUN_JOB[job]} · not run: ${secs(leftMs)} s left, needs ${secs(needMs)} s`;
