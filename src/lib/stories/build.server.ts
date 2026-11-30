@@ -32,6 +32,8 @@ import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/r
 /** Hard time budget for a build called at the end of a job; the rest waits for the next run. */
 export const BUILD_BUDGET_MS = 20_000;
 /** Incremental builds look back 7 days; the backfill script asks for 30. */
+/** The review sheets stop being stored this long before the build's write deadline (room for the tail's own rows). */
+export const SHEETS_END_MS = 1_500;
 export const BUILD_DAYS = 7;
 export { REAL_RUN_RULE } from "../run-gap";
 
@@ -185,7 +187,11 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
     desks = await deps.review({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined);
     if (desks?.released.length) { numberedAfter = deps.assignNumbers ? await deps.assignNumbers().catch(() => 0) : 0; keptAfter = deps.keepCrops ? await deps.keepCrops().catch(() => 0) : 0; }
   }
-  const sheets = deps.sheets && DESKS_ON ? await timed(T, "sheets", () => deps.sheets!({ input, ctx }, (o.writeDeadline ?? start + budget) - 15_000).catch(() => undefined)) : undefined;
+  // The sheets may use the build's time up to SHEETS_END_MS before the write deadline. They used to stop 15 s before it, to leave the
+  // story writer its call; since the writer has its own pass (26 Nov) that reserve only starved the sheets: at 566 brands the build
+  // reaches this line later than 15 s before the deadline, so no sheet was stored ("0 sheets" on every build) and the review pass
+  // read stories without one (census:sale:2026-W49, 29 Nov).
+  const sheets = deps.sheets && DESKS_ON ? await timed(T, "sheets", () => deps.sheets!({ input, ctx }, (o.writeDeadline ?? start + budget) - SHEETS_END_MS).catch(() => undefined)) : undefined;
   // The writer comes last: every story above is already stored with its template text, so nothing waits on it and a failure changes nothing.
   let texts: BuildResult["texts"];
   const writerIo = deps.writer, toWrite = deps.toWrite;

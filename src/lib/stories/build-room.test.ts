@@ -96,6 +96,15 @@ describe("the cheaper load gives the same input", () => {
     await expect(pagesSideBySide(async () => ({ data: null, error: new Error("x") }))).rejects.toThrow("x");
     expect(await bounded([3, 1, 2], 2, async x => x * 2)).toEqual([6, 2, 4]);
   });
+  it("the review sheets get the build's time up to 1.5 s before the write deadline (not 15 s, which left them none at 566 brands)", async () => {
+    const { runBuild, SHEETS_END_MS } = await import("./build.server");
+    const now = Date.parse(goldenInput().now);
+    let got: number | null = null;
+    const deps = { load: async () => goldenInput(), existing: async () => [], insert: async (r: unknown[]) => r.length, sheets: async (_r: unknown, deadline: number) => { got = deadline; return 0; } };
+    await runBuild(deps as never, { now: () => now, writeDeadline: now + 19_000 });
+    expect(SHEETS_END_MS).toBe(1_500);
+    expect(got).toBe(now + 19_000 - SHEETS_END_MS);
+  });
   it("a build over the golden fixture plans the same stories with the timings recorded, and the timings name its phases", async () => {
     const { runBuild } = await import("./build.server");
     const deps = { load: async () => goldenInput(), existing: async () => [], insert: async (r: unknown[]) => r.length };
