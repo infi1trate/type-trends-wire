@@ -1,0 +1,29 @@
+name: reel-shots
+# Hand-run only: full-page pictures of slug's own public pages for a film about the site. Posts nothing to the site.
+on:
+  workflow_dispatch:
+    inputs:
+      shots: { description: 'JSON list: [{"id":"today","path":"/","width":1440,"scale":1.25,"max":6000}]', required: true }
+permissions:
+  contents: read
+concurrency: { group: reel-shots, cancel-in-progress: false }
+defaults:
+  run:
+    working-directory: crawler
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: crawler/package-lock.json }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Take the pictures
+        env:
+          SHOTS: ${{ inputs.shots }}
+        run: node src/shots.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: reel-shots, path: crawler/.cache/shots, retention-days: 1, if-no-files-found: warn }
