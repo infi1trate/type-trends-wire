@@ -63,6 +63,63 @@ export async function computeChecks(db: Db, events: Ev[]): Promise<Map<number, C
   const caps = await liveCaptures(db, [...new Set(live.map(e => e.domain))], new Set(live.filter(e => AI.has(e.type)).map(e => e.domain)), sectorOf);
   return new Map(live.map(e => [e.id, checkEvent(e, caps.get(key(e.domain, e.page_type, e.viewport)) ?? [])]));
 }
+/** 1 Dec · judge a change once: stored verdicts (marks applied, as every reader sees them) for changes judged since their last capture,
+ *  computeChecks for the rest. If the stored verdicts, judged times or capture times can't be read, every change is judged (as before). */
+export async function computeChecksOnce(db: Db, events: Ev[], now = Date.now()) {
+  const { REJUDGE_DAYS } = await import("./judge-once"), since = new Date(now - REJUDGE_DAYS * 864e5).toISOString();
+  return checksOnce(events, { stored: ids => latestChecks(db, ids), judged: ids => judgedTimes(db, ids), newest: d => newestCaptures(db, d, since), compute: ev => computeChecks(db, ev) }, now);
+}
+export type OnceIO<E> = { stored: (ids: number[]) => Promise<Map<number, Check>>; judged: (ids: number[]) => Promise<Map<number, string>>; newest: (domains: string[]) => Promise<Map<string, string>>; compute: (events: E[]) => Promise<Map<number, Check>> };
+/** The core of computeChecksOnce with its reads injected (tests run it in memory). */
+export async function checksOnce<E extends Ev>(events: E[], io: OnceIO<E>, now: number): Promise<{ checks: Map<number, Check>; judged: number[]; reused: number }> {
+  const live = events.filter(e => (e.source ?? "live") === "live");
+  if (!live.length) return { checks: new Map(), judged: [], reused: 0 };
+  const { judgePlan } = await import("./judge-once");
+  let plan: { judge: number[]; reuse: number[] } | null = null, stored = new Map<number, Check>();
+  try {
+    const ids = live.map(e => e.id);
+    const [st, judged, newest] = await Promise.all([io.stored(ids), io.judged(ids), io.newest([...new Set(live.map(e => e.domain))])]);
+    stored = st; plan = judgePlan(live, new Set(st.keys()), judged, newest, now);
+  } catch { plan = null; }
+  if (!plan) { const all = await io.compute(events); return { checks: all, judged: [...all.keys()], reused: 0 }; }
+  const want = new Set(plan.judge), fresh = want.size ? await io.compute(live.filter(e => want.has(e.id))) : new Map<number, Check>();
+  return { checks: new Map(live.map(e => [e.id, fresh.get(e.id) ?? stored.get(e.id)!])), judged: plan.judge, reused: plan.reuse.length };
+}
+async function judgedTimes(db: Db, ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from("change_judged").select("event_id,judged_at").in("event_id", ids.slice(i, i + 200));
+    if (error) throw error;
+    for (const r of (data ?? []) as { event_id: number; judged_at: string }[]) out.set(r.event_id, r.judged_at);
+  }
+  return out;
+}
+async function newestCaptures(db: Db, domains: string[], since: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < domains.length; i += 200) for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("library_snapshots").select("domain,page_type,viewport,captured_at").eq("source", "live").in("domain", domains.slice(i, i + 200)).gt("captured_at", since).order("id").range(from, from + 999);
+    if (error) throw error;
+    for (const r of (data ?? []) as { domain: string; page_type: string; viewport: string; captured_at: string }[]) {
+      const k = key(r.domain, r.page_type, r.viewport), had = out.get(k);
+      if (!had || Date.parse(r.captured_at) > Date.parse(had)) out.set(k, r.captured_at);
+    }
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+/** 1 Dec · stamp the changes this build judged with the time it began judging (a capture landing after it reads as newer) (after their verdicts are recorded), oldest first until `deadline`; a failed chunk is
+ *  logged and the rest are judged again next build. Returns how many were stamped. */
+export async function stampJudged(admin: Db, ids: number[], judgedAt: string, deadline: number, clock: () => number = Date.now): Promise<number> {
+  const { stampChunks } = await import("./judge-once");
+  let n = 0;
+  for (const c of stampChunks(ids)) {
+    if (clock() > deadline) break;
+    const { error } = await admin.from("change_judged").upsert(c.map(event_id => ({ event_id, judged_at: judgedAt })) as never, { onConflict: "event_id" });
+    if (error) { console.error("change_judged stamp failed", (error as { code?: string }).code ?? "error"); break; }
+    n += c.length;
+  }
+  return n;
+}
 export type CheckRow = { event_id: number; verdict: StoredVerdict; pass_fields: string[]; fields: unknown };
 type MarkRow = { event_id: number; field: string; kind: Mark["kind"]; reason: string };
 /** I3 · stored marks per change (library_event_marks). */

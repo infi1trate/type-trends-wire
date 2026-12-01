@@ -71,6 +71,8 @@ export type BuildDeps = {
   keepCrops?: () => Promise<number>;
   /** E2e · append the integrity verdicts that changed (change_checks, read by every tape surface); returns how many were written. */
   recordChecks?: (checks: Record<number, Check>) => Promise<number>;
+  /** 1 Dec · stamp the judged changes' times (change_judged), oldest first until the deadline; returns how many. */
+  stampJudged?: (ids: number[], judgedAt: string, deadline: number) => Promise<number>;
   /** E2g · append the count each census story runs on (census_counts) before the story is stored; a census whose count can't be recorded is not stored. */
   recordCensus?: (rows: import("../census").CensusRow[]) => Promise<number>;
   /** Append a kill to every published single-brand story told only by these reversed events (retire.ts reversedStory); returns how many. */
@@ -118,6 +120,8 @@ export async function writerJobs(stories: FactStory[], input: BuildInput, ctx: C
 }
 
 /** The pure-ish core with injected I/O (tests run it against memory stores). */
+/** 1 Dec · the time stamping judged changes may take; what is left is judged again next build. */
+export const STAMP_MS = 1_500;
 export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<BuildResult> {
   const empty = { considered: 0, inserted: 0, published: 0, held: 0, why_lines: 0, timed_out: false, news_kept: 0, news_dropped: 0 };
   if (o.dev) return { ok: true, skipped: "dev", ...empty };
@@ -126,7 +130,10 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const raw = await timed(T, "load", () => deps.load({ days, allRuns: !!o.allRuns, realRunIds: o.realRunIds ?? [], ...(T ? { timing: T } : {}) }));
   const integrityOut = confirmedInput(raw).unconfirmed;
   // E2e: the verdicts are stored first (every tape surface reads them), then only the passing part of each change goes on (integrity.ts).
-  const checksRecorded = raw.checks && deps.recordChecks ? await timed(T, "record_checks", () => deps.recordChecks!(raw.checks!).catch(() => 0)) : 0;
+  let recordedOk = false;
+  const checksRecorded = raw.checks && deps.recordChecks ? await timed(T, "record_checks", () => deps.recordChecks!(raw.checks!).then(n => { recordedOk = true; return n; }, () => 0)) : 0;
+  // 1 Dec · judged changes are stamped only once their verdicts are stored, so a stamped change always has its verdict on record.
+  if (recordedOk && T?.judged?.length && deps.stampJudged) await timed(T, "record_checks", () => deps.stampJudged!(T.judged!, T.judgedAt ?? new Date(start).toISOString(), clock() + STAMP_MS).catch(() => 0));
   const loaded = confirmedInput(raw).input;
   // Headline calls first (they decide which headline changes count), inside a third of the budget; failures leave the change uncounted.
   const kinds = new Map(loaded.sites.map(x => [x.domain, x.kind ?? null]));
@@ -267,7 +274,12 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const allEventsP = early(timed(T, "events", () => pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never)));
   // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
   // build (fail closed: no change reaches a story unchecked).
-  const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => (await import("../integrity.server")).computeChecks(db, ev))));
+  const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => {
+    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev);
+    if (T) T.judgedAt = at;
+    if (T) { T.judged = r.judged; T.counts = { ...T.counts, checks_judged: r.judged.length, checks_reused: r.reused, rebrands_judged: 0, rebrands_reused: 0 }; }
+    return r.checks;
+  })));
   // E2g: the census captures and stored counts (a failure means no census this build; everything else is unaffected).
   const censusP = early(timed(T, "census", async () => (await import("../census.server")).censusInput(db, now).catch(() => null)));
   const runsP = early(timed(T, "runs", async () => {
@@ -418,6 +430,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
       return rows.map(r => { const v = applyEdits(r, by.get(r.id) ?? [], Date.now()); return { id: r.id, type: v.type as Existing["type"], status: r.status, state: isPending(v) ? "published" as const : v.state, score: r.score, basis: r.basis, happened_at: r.happened_at, domains: r.domains, signal_keys: r.signal_keys, sector: r.sector, headline: v.headline, deck: v.deck, facts: v.facts, source_ids: r.source_ids }; });
     },
     recordCensus: async rows => (await import("../census.server")).recordCensus(admin as never, rows),
+    stampJudged: async (ids, at, deadline) => (await import("../integrity.server")).stampJudged(admin as never, ids, at, deadline),
     recordChecks: async checks => (await import("../integrity.server")).recordChecks(admin as never, new Map(Object.entries(checks).map(([k, v]) => [Number(k), v]))),
     calls: async (events, deadline, carousel) => (await import("./headline-call.server")).headlineCalls(admin, events.filter(e => e.type === "message_pivot" && (!e.page_type || e.page_type === "home")), { deadline, ...(carousel ? { carousel } : {}) }),
     appendFolds: async folds => {
@@ -652,7 +665,7 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
     const note = r?.skipped === "held" ? `${job} · held: job_hold on stories` : r ? `${job} · ${r.inserted} new, ${r.published} published, ${r.held} held${r.sheets != null ? `, ${r.sheets} sheets` : ""}` : `${job} · timed out after ${Math.round((Date.now() - now) / 1000)} s (${Math.round(budgetMs / 1000)} s left when it started)`;
     // Writer pass · the writer's counts go in the detail, so a starved writer reads as skipped, not silence.
     const texts = r?.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null;
-    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms, ...(r.after_ok && print && pitchId != null ? { after: (settled && last?.after ? { ...last.after, wire_drops: r.wire_drops ?? null } : { at: new Date(tb).toISOString(), print, pitch: pitchId, wire_drops: r.wire_drops ?? null }) satisfies AfterMark } : {}), after_ran: r.after_ran ?? [] } : { why: quick.why, texts, ms, ...(r ? {} : { owed: true }) });
+    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms, ...timing.counts, ...(r.after_ok && print && pitchId != null ? { after: (settled && last?.after ? { ...last.after, wire_drops: r.wire_drops ?? null } : { at: new Date(tb).toISOString(), print, pitch: pitchId, wire_drops: r.wire_drops ?? null }) satisfies AfterMark } : {}), after_ran: r.after_ran ?? [] } : { why: quick.why, texts, ms, ...timing.counts, ...(r ? {} : { owed: true }) });
     // E3b: the front page's tape and card pictures come from records this build writes now, not from live reads per visit.
     if (r && r.skipped !== "held") await (await import("../records/refresh.server")).writeFrontRecords(job, jobStartedAt + LIMIT - 5000);
     // N1 · the state history: what this build and its writers stored, recorded as states (at most every five minutes; never fails the job).
