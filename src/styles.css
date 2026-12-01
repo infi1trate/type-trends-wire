@@ -1416,8 +1416,42 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 }
 /* The wire's measured box (deferred_heights.py at 390/768/1024/1440): a late or retried read lands inside it, so nothing below moves. */
 @layer components {
-  .digest .wire-hold { min-height: 35rem; }
-  @media (min-width: 768px) { .digest .wire-hold { min-height: 34.125rem; } }
-  @media (min-width: 1024px) { .digest .wire-hold { min-height: 35rem; } }
-  @media (min-width: 1440px) { .digest .wire-hold { min-height: 36.3125rem; } }
+  .digest .wire-hold { min-height: 18rem; } /* one row of cards: the band's height does not depend on how many there are */
+}
+
+/* ===== After the pass went live (1 Dec): composition faults seen on the live page at 1440 and 390. ===== */
+@layer components {
+  /* Pack 1's shorthand gave every one-sided 3 px border a line on BOTH sides (the format row and the brands search read as boxed
+     between two rules). Each side now only thins its own line. */
+  .digest .border-b-\[3px\]:not(.border-t-\[3px\]) { border-top-width: 0; }
+  .digest .border-t-\[3px\]:not(.border-b-\[3px\]) { border-bottom-width: 0; }
+  .digest .front-formats a[aria-current="true"] { border-bottom-width: var(--sys-rule-strong); border-bottom-color: var(--sys-color-highlight); }
+  /* The date sits in the masthead now; the format row under the hero is the filters only. */
+  .digest [data-front-dateline] > :first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Bands butt: each band's own padding is the space between sections, so no strip of page shows between two tones. */
+  .digest .front-stack > * + *, .digest .front-stack > [data-front-dateline] + *, .digest .front-stack .d-stack > * + * { margin-top: 0; }
+  .digest .front-stack > nav:last-child { padding-block: var(--sys-gap-section); }
+  .digest .band-head { align-items: flex-end; }
+  /* Latest changes: the name is a label beside the sentence, not a second headline. */
+  .digest .change-name { font-size: var(--sys-text-row-size); line-height: 1.1; }
+  /* Earlier (and the chosen sector's rows): text at the row's left edge, the date at its right, on one line. The number cell is not
+     rendered while Today prints no numbers; if it comes back it keeps its own column. */
+  .digest :is(.front-earlier, .sector-rows) .ledger-link { grid-template-columns: minmax(0, 1fr) auto; }
+  .digest :is(.front-earlier, .sector-rows) .ledger-link:has(> .ledger-num) { grid-template-columns: max-content minmax(0, 1fr) auto; }
+  .digest :is(.front-earlier, .sector-rows) .ledger-fact:empty { display: none; }
+  .digest :is(.front-earlier, .sector-rows) .ledger-rest { grid-column: -2 / -1; grid-row: 1; justify-content: flex-end; align-self: start; }
+  .digest .front-earlier .ledger-title { text-wrap: pretty; }
+  /* The wire with no picture is type only (no empty tile); one item takes the row and reads larger. */
+  .digest .wire-type { display: none; }
+  @media (min-width: 768px) { .digest .wire-cards { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); } }
+  .digest .wire-cards > li:only-child .wire-link { padding: var(--sys-space-5); }
+  .digest .wire-cards > li:only-child .wire-title { font-size: var(--sys-text-h2-size); line-height: var(--sys-text-h2-leading); max-width: 28ch; }
+  /* Chart of the day: one heading, the chart at a size where its labels read as labels. */
+  .digest .chart-band { display: block; }
+  .digest .chart-band .band-head { border-bottom: var(--sys-rule-hairline) solid var(--sys-color-rule-muted); }
+  .digest .chart-band-plot { max-width: 44rem; margin-inline: auto; }
+  /* Rows of tiles share one height. */
+  .digest :is(.collection-strips, .launch-cards, .explore-tiles, .study-tiles, .edition-covers) > li { display: flex; }
+  .digest :is(.collection-strip, .launch-card, .explore-tile, .study-tile, .edition-cover) { flex: 1 1 auto; min-width: 0; }
+  .digest .collection-type { justify-content: flex-start; }
 }

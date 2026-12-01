@@ -114,7 +114,7 @@ function AlsoCard({ s, crop, filled, now }: { s: FrontStory; crop: Crop | null; 
 export function AlsoCards({ items, pictures, filled = false, now = Date.now() }: { items: FrontStory[]; pictures: Record<string, Crop | null>; filled?: boolean; now?: number }) {
   if (!items.length) return null;
   return <section aria-labelledby="front-also" data-front-also="" className="also-section">
-    <h2 id="front-also" className="ed-kicker">{filled ? "Also this week" : "Also today"}</h2>
+    <h2 id="front-also" className="ed-kicker">{filled ? "Also recently" : "Also today"}</h2>
     <ul className="also-row mt-5">{items.map(s => <AlsoCard key={s.id} s={s} crop={pictures[s.id] ?? null} filled={filled && Date.parse(s.at) < Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`)} now={now} />)}</ul>
   </section>;
 }

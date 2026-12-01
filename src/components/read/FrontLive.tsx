@@ -67,7 +67,7 @@ export function LiveItem({ s, now, drop = false, digits = 2, numbers = FRONT_SHO
   const num = !numbers ? undefined : s.number != null ? <StoryNo n={s.number} /> : <StoryNo n="·" blank />;
   // Pack 3 · type and sector as quiet text tags in the kicker position; one date stamp ("22 Nov"), as Latest changes.
   return <LedgerItem r={{ key: s.id, id: `fs-${s.id}`, href: s.href, ...(num ? { number: num } : {}), title: <><span className="row-kicker">{[s.typeName, s.sectorName].filter(Boolean).map(t => <span key={t} className="quiet-tag">{t}</span>)}</span>{s.domain && <BrandMark icon={s.icon} name={s.domain} size={28} className="mr-2" />}{s.headline}<NewSticker at={s.at} now={now} /></>, line: s.line,
-    time: <time dateTime={s.at} title={storyTime(s.at)} className="row-stamp">{shortDay(s.at)}</time>, drop }} digits={digits} story />;
+    time: <time dateTime={s.at} title={storyTime(s.at)} className="row-stamp">{shortDay(s.at)}</time>, drop }} digits={digits} story plain={!numbers} />;
 }
 
 /** E3b · the column's own heading: the count sits beside it ("Earlier this week · 6"), and a single group with the same title adds no

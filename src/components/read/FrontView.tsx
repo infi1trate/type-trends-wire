@@ -66,7 +66,7 @@ function Moving({ moving }: { moving: NonNullable<FrontModel["moving"]> }) {
 function ChartOfDay({ c }: { c: NonNullable<FrontModel["chart"]> }) {
   const f = { title: c.title, note: c.note, source: c.source, receipt: c.receipt };
   return <Band id="front-chart" tone="white"><div className="chart-band">
-    <BandHead id="front-chart" title="Chart of the day" line={c.title} />
+    <BandHead id="front-chart" title="Chart of the day" />
     <div className="chart-band-plot">
       {c.kind === "scatter" && <ScatterChart {...f} points={c.points} x={{ label: "Share", format: share }} y={{ label: "Momentum (pts/q)", format: signed }} />}
       {c.kind === "line" && <QuarterLine look="read" {...f} series={c.series} y={{ label: "Share", format: share }} />}

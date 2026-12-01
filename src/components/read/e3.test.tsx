@@ -103,11 +103,11 @@ describe("E3 · part 2: the front page", () => {
     expect(m.alsoFilled).toBe(false);
     expect(m.column.items.map(i => i.id)).toEqual(["s0", "old"]);
   });
-  it("with one story today Also fills from earlier days (this week only) and the heading reads Also this week", async () => {
-    const m = frontModel(input({ stories: [st("only", { happened_at: today(1) }), st("old", { happened_at: iso(NOW - 2 * D) }), st("ancient", { happened_at: iso(NOW - 30 * D) })] }));
+  it("with one story today Also fills from earlier days (the last 30 only) and the heading reads Also recently", async () => {
+    const m = frontModel(input({ stories: [st("only", { happened_at: today(1) }), st("old", { happened_at: iso(NOW - 2 * D) }), st("ancient", { happened_at: iso(NOW - 45 * D) })] }));
     expect([m.also.map(a => a.id), m.sections.also, m.alsoFilled]).toEqual([["old"], true, true]);
     const r = await renderInRouter(() => createElement(FrontView, { m }), "/");
-    expect(r.container.querySelector("#front-also")?.textContent).toBe("Also this week");
+    expect(r.container.querySelector("#front-also")?.textContent).toBe("Also recently");
   });
   it("a census card shows its count large above the headline; a card without a picture has no border and draws no picture", async () => {
     const census = st("census:agents:2026-W47", { type: "roundup", headline: "Sixteen tracked homepages have ‘agents’ in the headline", happened_at: today(2), score: 40,

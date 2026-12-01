@@ -4,14 +4,17 @@ import { pagedRows } from "../paged";
 import { supabaseAnon } from "../mcp/supabase";
 import { memo, memoBy } from "../memo";
 import { STALE_SERVE_MS, within } from "../deadline";
-import { bodyBytes, kindOf, maxAgeOf, needsRetime, presentRow, storedBody, usable, type RecordMeta, type RecordRow } from "./records";
+import { bodyBytes, isNoneBody, kindOf, maxAgeOf, needsRetime, presentRow, storedBody, usable, type RecordMeta, type RecordRow } from "./records";
 import { readerNow } from "../reader-context.server";
 
-export async function readRecord<T>(key: string): Promise<RecordRow<T> | null> {
+/** The row as stored, marker included (the stored/storedBy readers below: a fresh marker is the answer "nothing", not a missing row). */
+async function readRecordRaw<T>(key: string): Promise<RecordRow<T> | null> {
   const { data, error } = await supabaseAnon().from("read_records").select("key,body,computed_at").eq("key", key).maybeSingle();
   if (error) throw error;
-  return presentRow(data as RecordRow<T> | null);
+  return (data as RecordRow<T> | null) ?? null;
 }
+/** The row for a page that reads it directly: a row holding the "nothing" marker reads as no row. */
+export async function readRecord<T>(key: string): Promise<RecordRow<T> | null> { return presentRow(await readRecordRaw<T>(key)); }
 export async function readRecords<T>(keys: string[]): Promise<Map<string, RecordRow<T>>> {
   if (!keys.length) return new Map();
   const { data, error } = await supabaseAnon().from("read_records").select("key,body,computed_at").in("key", keys);
@@ -59,8 +62,8 @@ export function stored<T, B = T>(key: string, compute: () => Promise<T>, o: { tt
   const ttl = o.ttl ?? 5 * 60_000;
   // A stale copy is rebuilt (jobs, and readers' background rebuilds); readers are sent the old copy first by readerFirst.
   const m = memo(ttl, async () => {
-    const row = await readRecord<B>(key).catch(() => null);
-    return row && usable(row, Date.now(), maxAgeOf(key)) ? decode(row.body) : compute();
+    const row = await readRecordRaw<B>(key).catch(() => null);
+    return row && usable(row, Date.now(), maxAgeOf(key)) ? (isNoneBody(row.body) ? (null as T) : decode(row.body)) : compute();
   });
   const fn = (() => readerFirst(key, (b: B) => decode(b), () => m(), ttl)) as Stored<T> & { encode: (v: T) => B };
   fn.compute = compute; fn.clear = () => m.clear(); fn.encode = encode;
@@ -69,8 +72,10 @@ export function stored<T, B = T>(key: string, compute: () => Promise<T>, o: { tt
 /** A keyed record (one per brand, per slug): the record when young enough, else `compute(arg)`. `null` from compute is a real answer. */
 export function storedBy<A, T>(keyOf: (a: A) => string, compute: (a: A) => Promise<T>, ttl = 5 * 60_000) {
   const m = memoBy(ttl, async (a: A) => {
-    const key = keyOf(a), row = await readRecord<T>(key).catch(() => null);
-    return row && usable(row, Date.now(), maxAgeOf(key)) ? row.body : compute(a);
+    // 1 Dec · a young "nothing" marker IS the answer (null), read in one small query. Treating it as a missing row made every reader
+    // compute the absent thing again (a finished week with no Digest issue: seconds per request, and Today's Editions timed out).
+    const key = keyOf(a), row = await readRecordRaw<T>(key).catch(() => null);
+    return row && usable(row, Date.now(), maxAgeOf(key)) ? (isNoneBody(row.body) ? (null as T) : row.body) : compute(a);
   }, { key: keyOf, max: 400 });
   return Object.assign((a: A) => readerFirst(keyOf(a), (b: T) => b, () => m(a), ttl), { compute, keyOf, clear: () => m.clear() });
 }

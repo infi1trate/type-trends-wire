@@ -142,8 +142,10 @@ export async function latestIssueWeeks(n = 4): Promise<string[]> { return closed
 /** One closed week's issue from its record (a record from before E5 is ignored and the issue computed). */
 export async function storedIssue(week: string): Promise<Edition | null> {
   if (!finishedWeek(week)) return null;
-  const r = await issueRecord(week).catch(() => null);
-  return isEdition(r) ? r : computeIssue(week);
+  // 1 Dec · null is an answer (the week has no issue; stored as the "nothing" marker or just computed): never compute it a second time.
+  const r = await issueRecord(week).then(v => ({ v }), () => null);
+  if (!r) return computeIssue(week);
+  return r.v == null ? null : isEdition(r.v) ? r.v : computeIssue(week);
 }
 /** /digest: the newest closed week that has an issue; /digest/<week>: that week, only once it has closed. */
 export async function loadIssue(week: string | null): Promise<Edition | null> {

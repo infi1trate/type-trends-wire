@@ -236,13 +236,16 @@ export function exploreSide(stream: Numbered[], now: number, patternKeys: Set<st
 // ALSO TODAY (E3) ------------------------------------------------------------------------------------------------------------------
 /** The other stories of the day beside the lead, at most this many, as cards. */
 export const ALSO_MAX = 3;
+/** How far back Also today's fill reaches. A week left one lone card on the live page after a quiet week (1 Dec): the row is three cards
+ *  whenever the last month has them, each carrying its own date. */
+export const ALSO_FILL_DAYS = 30;
 /** Today prints no story numbers (Pack 2). Numbers stay stored and every other page shows them; flip this to bring them back on Today. */
 export const FRONT_SHOWS_NUMBERS = false;
 /** Also today's fill: when fewer than ALSO_MAX stories ran today, the newest earlier published stories (never the lead, never launches). */
 export function alsoFill(stories: Numbered[], taken: ReadonlySet<string | null | undefined>, now: number, need: number): Numbered[] {
   if (need <= 0) return [];
   const dayStart = Date.parse(`${utcDay(now)}T00:00:00Z`);
-  return stories.filter(s => !taken.has(s.id) && s.type !== "launch" && Date.parse(s.happened_at) < dayStart && Date.parse(s.happened_at) >= dayStart - 6 * 864e5).sort((a, b) => b.happened_at.localeCompare(a.happened_at) || a.id.localeCompare(b.id)).slice(0, need);
+  return stories.filter(s => !taken.has(s.id) && s.type !== "launch" && Date.parse(s.happened_at) < dayStart && Date.parse(s.happened_at) >= dayStart - ALSO_FILL_DAYS * 864e5).sort((a, b) => b.happened_at.localeCompare(a.happened_at) || a.id.localeCompare(b.id)).slice(0, need);
 }
 /** Today's stories (the column's Last hour and Today groups) other than the lead, in rank order (as the lead is chosen), at most four. */
 export function alsoToday(stories: Numbered[], leadId: string | null, sector: string, now: number, max = ALSO_MAX): Numbered[] {
