@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { judgePlan, stampChunks, captureKey, REJUDGE_DAYS } from "./judge-once";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { judgePlan, stampChunks, captureKey, REJUDGE_DAYS, RULES_SINCE } from "./judge-once";
 import { checksOnce } from "./integrity.server";
 import { goldenChecks, goldenInput, runGolden } from "./stories/golden/run";
 import type { Check } from "./integrity";
@@ -15,6 +17,16 @@ describe("judge a change once", () => {
     const p = judgePlan(events, new Set([1, 2, 4, 5]), judged, newest, now);
     expect(p.reuse).toEqual([1]);          // judged after its newest capture
     expect(p.judge).toEqual([2, 3, 4, 5]); // no time · no verdict · re-captured · judged too long ago
+  });
+  it("a judged time from before the rules changed does not count, and until that time passes everything is judged", () => {
+    const events = [ev(1), ev(2)], stored = new Set([1, 2]), judged = new Map([[1, iso(10)], [2, iso(2)]]);
+    expect(judgePlan(events, stored, judged, new Map(), now, iso(5))).toEqual({ judge: [1], reuse: [2] });
+    expect(judgePlan(events, stored, judged, new Map(), now, iso(-1))).toEqual({ judge: [1, 2], reuse: [] }); // set ahead of the release
+    expect(Number.isFinite(Date.parse(RULES_SINCE))).toBe(true);
+  });
+  it("the judging rules are the ones RULES_SINCE was set for (integrity.ts changed: set RULES_SINCE a little after the planned release, then update this print)", () => {
+    const print = createHash("sha256").update(readFileSync("src/lib/integrity.ts", "utf8")).digest("hex").slice(0, 12);
+    expect(print).toBe("f05a015f6f47");
   });
   it("stamps oldest first, in chunks", () => {
     expect(stampChunks([9, 3, 3, 7, 1], 2)).toEqual([[1, 3], [7, 9]]);
