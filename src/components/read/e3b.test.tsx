@@ -54,11 +54,11 @@ describe("E3b · one heading for Earlier this week", () => {
   // The fixtures are dated around NOW (16 Nov 2026); part of the render reads the real clock, so pin it there (failed from 21 Nov otherwise).
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: NOW }); });
   afterEach(() => { vi.useRealTimers(); });
-  it("the large heading carries the count; no second small heading", async () => {
+  it("the large heading carries the count (what Also this week did not take); no second small heading", async () => {
     const stories = [st("lead", { happened_at: iso(NOW - H) }), ...[50, 51, 52, 53, 54, 55].map(k => st(`w${k}`, { happened_at: iso(NOW - k * H) }))];
     const r = await renderInRouter(() => createElement(FrontView, { m: frontModel(input({ stories })) }), "/");
     const all = [...r.container.querySelectorAll("h2, h3")].filter(h => h.textContent!.startsWith("Earlier this week"));
-    expect(all.map(h => [h.tagName, h.textContent])).toEqual([["H2", "Earlier this week · 6"]]);
+    expect(all.map(h => [h.tagName, h.textContent])).toEqual([["H2", "Earlier this week · 3"]]);
   });
 });
 

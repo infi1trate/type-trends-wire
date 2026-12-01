@@ -79,7 +79,7 @@ async function buildInput(sector: string, format: FormatFilter): Promise<FrontIn
     editions: editionsIn(null),
     archiveMoves, patternKeys: new Set(signals.filter(isPatternSignal).map(s => s.key)), brandNames: new Map(index.map(s => [s.domain, s.name])),
     dataStories: studies ?? dataShelf(),
-    collections: liveCollections().map(c => ({ slug: c.slug, number: c.number, title: c.title, href: collectionPath(c.slug) })),
+    collections: liveCollections().map(c => ({ slug: c.slug, number: c.number, title: c.title, deck: c.deck, href: collectionPath(c.slug) })),
   };
   const model = frontModel(input);
   // The lead's evidence slot (I1: real pictures first): before/after crops when two captures straddle the change, else one "after"
@@ -133,7 +133,8 @@ export async function computeFrontLeads(): Promise<Record<string, LeadEvidence |
 const storedLeads = memo(60_000, async (): Promise<Record<string, LeadEvidence | null> | null> => {
   const [{ readRecord }, { usable }] = await Promise.all([import("../records/store.server"), import("../records/records")]);
   const row = await readRecord<Record<string, LeadEvidence | null>>("front-leads").catch(() => null);
-  return row && usable(row, Date.now()) ? row.body : null;
+  // Draft/dev only: the hand-applied example rows never age out, so a draft preview keeps its example lead. The live build is never DEV.
+  return row && (usable(row, Date.now()) || import.meta.env.DEV) ? row.body : null;
 });
 /** C1b · `front-first`: the picture Today's lead draws first and largest (first-paint.ts), written right after `front-leads` so the
  *  first flush of a cold front page can announce it without building the front. No story text: only a picture address and its sizes. */
@@ -210,11 +211,17 @@ export async function computeFrontCards(ids?: readonly string[]): Promise<CardCa
   await Promise.all(these.map(async s => { out[s.id] = await candidatesOf(s, pics).catch(() => []); }));
   return out;
 }
+/** Draft/dev only: the stored `front-cards` row at any age (see storedLeads), falling back to the normal read. */
+async function devCards(): Promise<CardCandidates> {
+  const { readRecord } = await import("../records/store.server");
+  const row = await readRecord<CardCandidates>("front-cards").catch(() => null);
+  return row?.body ?? frontCards();
+}
 export const frontCards = stored("front-cards", () => computeFrontCards(), { ttl: 60_000 });
 const alsos = memoBy(FRONT_TTL_MS, async (k: { sector: string; format: FormatFilter }): Promise<AlsoPictures> => {
   const m = fronts.peek(k) ?? frontModel(await inputs(k));
   if (!m.also.length) return {};
-  const rec = await frontCards().catch(() => ({} as CardCandidates));
+  const rec = await (import.meta.env.DEV ? devCards() : frontCards()).catch(() => ({} as CardCandidates));
   const missing = m.also.filter(a => !(a.id in rec)).map(a => a.id);
   const cands = missing.length ? { ...rec, ...await computeFrontCards(missing).catch(() => ({} as CardCandidates)) } : rec;
   return pickAlsoPictures(m.also.map(a => ({ id: a.id, gathered: !a.domain })), cands);

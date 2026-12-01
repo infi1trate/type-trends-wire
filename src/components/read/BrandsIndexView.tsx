@@ -9,7 +9,6 @@ import { brandsQuery } from "@/lib/data";
 import { sectorName } from "@/lib/labels";
 import { BRAND_SORTS, brandsIndex, brandsSearch, sortBy, type BrandsView } from "@/lib/brands-index";
 import { DigestShell } from "@/components/digest/Editorial";
-import { RuleBox } from "@/components/brand/Containers";
 import { StoryCard } from "./StoryCard";
 import { ReadFooter } from "./Bits";
 import { ScrollRow } from "./ScrollRow";
@@ -46,7 +45,7 @@ export function BrandsIndexView({ v, all = false }: { v: BrandsView; all?: boole
       <h1 className="ed-cover mt-3">Who is doing it</h1>
       <p className="ed-standfirst hold-brands-deck mt-5"><mark className="hl-mark" data-highlight="">{data.sites.length} brands slug reads</mark> in ten sectors: their identity, every confirmed change and how each sits in its sector.</p>
     </header>
-    <nav aria-label="Brand views" className="ed-wrap mt-8 border-y border-ed-ink"><ScrollRow className="ed-data gap-x-6 py-2">
+    <nav aria-label="Brand views" className="ed-wrap quiet-tabs mt-8"><ScrollRow className="ed-data gap-x-6 py-2">
       <Link to="/brands" search={brandsSearch({ ...v, tab: "directory" })} aria-current={v.tab === "directory" ? "page" : undefined} className={`ed-tap no-underline ${v.tab === "directory" ? "font-semibold underline decoration-2 underline-offset-[6px]" : ""}`}>Directory <span className="ed-muted">{idx.rows.length}</span></Link>
       <Link to="/brands" search={brandsSearch({ ...v, tab: "moves" })} aria-current={v.tab === "moves" ? "page" : undefined} className={`ed-tap no-underline ${v.tab === "moves" ? "font-semibold underline decoration-2 underline-offset-[6px]" : ""}`}>Moves <span className="ed-muted">{moves.length}</span></Link>
     </ScrollRow></nav>
@@ -61,16 +60,16 @@ export function BrandsIndexView({ v, all = false }: { v: BrandsView; all?: boole
       <p className="ed-caption mt-2">First screens as captured; each links to the brand.</p>
     </section>}
     {v.tab === "directory" ? <section aria-label="Brand directory" className="ed-wrap mt-[var(--sys-gap-section)]">
-      <RuleBox className="p-4">
+      <div className="directory-controls">
         <form role="search" method="get" action="/brands" className="flex flex-col gap-3 md:flex-row md:items-end" onSubmit={e => { e.preventDefault(); go(v); }}>
           <div className="flex min-w-0 flex-1 flex-col gap-1"><BrandSearchInput id="brands-q" label="Search the brands" value={v.q} onChange={q => void go({...v,q},true)}/>
           </div>
           {v.sector !== "all" && <input type="hidden" name="sector" value={v.sector} />}
           <noscript><button type="submit" className="c-raised ed-kicker">Search</button></noscript>
         </form>
-        <p className="ed-data mt-4 flex flex-wrap items-center gap-x-4 gap-y-1" aria-label="Sort by"><span className="ed-kicker">Sort</span>
+        <p className="ed-data quiet-sort mt-4 flex flex-wrap items-center gap-x-4 gap-y-1" aria-label="Sort by"><span className="ed-kicker">Sort</span>
           {BRAND_SORTS.map(s => { const on = v.sort === s.id; return <Link key={s.id} to="/brands" search={brandsSearch(sortBy(v, s.id))} resetScroll={false} aria-current={on ? "true" : undefined} className={`ed-tap ${on ? "font-semibold underline decoration-2 underline-offset-[6px]" : ""}`}>{s.label}{on ? (v.dir === "asc" ? " ↑" : " ↓") : ""}</Link>; })}</p>
-      </RuleBox>
+      </div>
       {v.sector !== "all" && <CategoryChips chips={categoryChips(data.sites, v.sector)} subs={v.category ? subcategoryChips(data.sites, v.sector, v.category) : []} value={{ category: v.category ?? null, sub: v.sub ?? null }}
         href={n => ({ to: "/brands", search: brandsSearch({ ...v, category: n.category, sub: n.sub }) as Record<string, string | undefined> })} />}
       <p className="ed-caption mt-3" aria-live="polite" data-count-line="">{idx.countLine}{v.category && idx.rows.length < CATEGORY_SHARE_MIN ? ` ${CATEGORY_TOO_FEW}` : ""}</p>

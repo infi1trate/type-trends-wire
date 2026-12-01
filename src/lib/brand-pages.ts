@@ -30,7 +30,7 @@ export const MARK_RULES = {
   cuts: { display: "96 px and taller.", standard: "32 to 96 px: wider slits, slightly lighter.", micro: "Under 32 px: no slits, the letters fuse." },
   s: "The s stands in where four letters will not fit: avatars, favicon, app icon. Tiles are square.",
   icon: "The app icon is the one place the s becomes an object, with a rounded body, a light and a hard shadow.",
-  grounds: "Paper by default; pink, yellow and green are allowed. On ink or on a photograph the mark sits on a slab: pink on ink, paper on a photo. It is never reversed to white.",
+  grounds: "Always black, directly on paper in the Read masthead and footer. The Terminal gives the compact black drawing a paper ground, never a pink box. It is never reversed to white.",
   donts: [
     { id: "lean", title: "The italic lean" },
     { id: "colour", title: "Any colour but black" },
@@ -75,10 +75,10 @@ export const TYPE_FACES = [
 export const TYPE_LADDER = ["display", "h1", "h2", "h3", "kicker", "chip", "deck", "body", "quote", "figure", "caption", "data"] as const;
 
 export const CONTAINER_LAWS = [
-  "Square is print, round is object. Only things a hand could pick up are round: stickers, gumballs, the app icon.",
+  "Rare outlines: Sticker, keyboard focus, at most one intentionally framed object. Raised has a hairline edge and small radius.",
   "One plate per screen.",
-  "Two levels deep at most.",
-  "A shadow is a promise that something moves.",
+  "Never a box inside a box. Cards group by tone; Rule boxes by a heading rule and space.",
+  "Raised is the main action: yellow, ink, a short 3 px shadow and a pressed feel. Other actions are secondary links.",
   "Lists are ruled tables, not stacks of cards. If a 1.5 px rule separates two things, do not draw a box.",
 ] as const;
 

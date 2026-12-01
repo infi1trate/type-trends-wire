@@ -53,6 +53,7 @@ export type TypeValue = { family: "display" | "text" | "mono"; weight: string; s
 const READING_MEASURE = "68ch";
 
 export type SystemTokens = {
+  elevation: { shadow: string; hover: string; pressed: string; arrow: string; radius: string; duration: string; nameplate: string; nameplateMobile: string; nameplateCompact: string; loop: string };
   chartFeedback: { labelFloor: number; border: string; marker: string; readoutWidth: number; gap: number; shadow: string };
   editorial: { rowSize: string; rowSizeMd: string; rowLeading: string; rowWeight: string; numberSize: string; numberSizeMd: string; headingGap: string; section: { base: string; lg: string }; deckMeasure: string; percentSize: string };
   mark: { sizes: readonly number[]; smallPadding: string; largePadding: string; border: string; tapeRow: string };
@@ -87,9 +88,10 @@ export function systemOf(theme: Theme, values: LivingValues = LIVE_VALUES): Syst
   const type = Object.fromEntries(TYPE_STEPS.map(s => [s, { role: STEP_ROLE[s], read: typeOf(s, "read"), data: typeOf(s, "data"), cover: typeOf(s, "cover") }])) as SystemTokens["type"];
   const sh = theme.shared, m = sh.motion;
   return {
+    elevation: { shadow: "3px 3px 0", hover: "1px", pressed: "3px", arrow: "2px", radius: "4px", duration: "120ms", nameplate: "120px", nameplateMobile: "64px", nameplateCompact: "40px", loop: "12s" },
     chartFeedback: { labelFloor: 12.5, border: "1px", marker: "8px", readoutWidth: 230, gap: 14, shadow: "3px 3px 0" },
     editorial: { rowSize: "18px", rowSizeMd: "20px", rowLeading: "1.25", rowWeight: "600", numberSize: "14px", numberSizeMd: "16px", headingGap: "16px", section: sectionGap(nearestReadDensity()), deckMeasure: "62ch", percentSize: "0.55em" },
-    mark: { sizes: [20, 28, 32, 48, 56, 72], smallPadding: "2px", largePadding: "6px", border: "1px", tapeRow: "52px" },
+    mark: { sizes: [20, 28, 32, 48, 56, 72], smallPadding: "2px", largePadding: "6px", border: "0px", tapeRow: "52px" },
     theme: theme.name, color, type,
     font: { display: flat.read["--tk-font-display"]!, text: flat.read["--tk-font-text"]!, mono: flat.read["--tk-font-mono"]! },
     space: { scale: sh.space, section: sectionGap(values.density), gutter: sh.layout.gutter, gutterLg: sh.layout.gutterLg, tap: sh.layout.tap },
@@ -109,6 +111,9 @@ const FONT_VAR = { display: "var(--sys-font-display)", text: "var(--sys-font-tex
 /** Every `--sys-*` property for one view at the base width (shared values repeat per view so a subtree with its own data-mode gets them). */
 export function systemVars(sys: SystemTokens, view: SystemView): Record<string, string> {
   const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sys.elevation)) out[`--sys-elevation-${k}`] = v;
+  out["--sys-color-rule-muted"] = view === "read" ? "color-mix(in srgb, var(--sys-color-ink) 22%, var(--sys-color-page))" : "var(--sys-color-rule)";
+  out["--sys-color-paper-dark"] = "color-mix(in srgb, var(--sys-mark-ink) 7%, var(--sys-mark-paper))";
   for (const r of COLOR_ROLES) out[sysColor(r)] = sys.color[r][view];
   for (const s of TYPE_STEPS) {
     const t = sys.type[s][view];

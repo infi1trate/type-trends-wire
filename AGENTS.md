@@ -77,3 +77,5 @@ use the editor.
 - Comparison rows and TSV stay pure in `src/lib/compare.ts`; directory and compare search share `BrandSearchInput`, so stored readings and keyboard search use one rule.
 - Onboarding brands are stored `active = false, onboarding = true` and never pass through the `library_sync` RPC (split in `src/lib/library-sync.ts`); only the panel step makes them active, because every view and reader already treats inactive as "not in the library".
 - App Store listings (M2a) are stored only, through `/api/public/ingest-listings` into three service-role tables (per app, per version, slim per week) so text is kept once; nothing reads them until a study is built (see `src/lib/listings/AGENTS.md`).
+
+- Elevation controls and nameplate values are generated from theme/system.ts; Containers and ButtonStates share line levels and native interaction semantics so specimens and pages cannot drift.

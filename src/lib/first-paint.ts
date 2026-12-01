@@ -14,6 +14,8 @@ export const LEAD_SIZES = {
   /** Today's mosaic tiles (the front passes these); story pages use `mosaic`. */
   frontMosaic: "(min-width: 1024px) 18vw, 50vw",
   mosaic: "(min-width: 1024px) 25vw, 50vw",
+  /** Pack 2 · Today's hero: one picture bleeding the right half of the band from 1024 px, full width below. */
+  hero: "(min-width: 1024px) 50vw, 100vw",
   /** Today's single "after" crop beside the lead. */
   frontCrop: "(min-width: 1024px) 40vw, 100vw",
 } as const;
@@ -47,10 +49,11 @@ export function planPicture(plan: LeadPlan | null | undefined, where: "front" | 
   if (!plan || !DRAWN.has(plan.kind)) return null;
   const first = plan.items[0];
   if (!first) return null;
-  const media = where === "front" ? FRONT_PICTURE_MEDIA : null;
-  const sizes = where === "front" && plan.kind === "mosaic" && plan.items.length === 2 ? LEAD_SIZES.stackFirst
-    : plan.kind === "pair" ? LEAD_SIZES.pair
-    : plan.kind === "mosaic" ? (where === "front" ? LEAD_SIZES.frontMosaic : LEAD_SIZES.mosaic)
+  // Pack 2 · Today draws only the plan's first picture, large, at every width (the hero band), so it is announced for every width.
+  if (where === "front") return pic(first.src, first.srcSet, LEAD_SIZES.hero, null);
+  const media = null;
+  const sizes = plan.kind === "pair" ? LEAD_SIZES.pair
+    : plan.kind === "mosaic" ? LEAD_SIZES.mosaic
     : LEAD_SIZES.single;
   return pic(first.src, first.srcSet, sizes, media);
 }

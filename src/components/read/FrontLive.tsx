@@ -1,5 +1,6 @@
 // The front page's live parts: the date, the ticker (an ink slab), and the live column (a Ledger) that polls /front.json without
 // jumping the page; new stories wait behind one Sticker.
+import { shortDay } from "@/lib/labels";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useHydrated } from "@tanstack/react-router";
 import type { FrontStory, FrontUpdates, TickerItem } from "@/lib/front/front";
@@ -8,6 +9,7 @@ import { createPoller, browserPollEnv, type PollResult } from "@/lib/front/poll"
 import { announcement, insertPending, newStoriesText, pendingStories, sinceVisit, visitStore } from "@/lib/front/new-stories";
 import { UPDATES_PATH } from "@/lib/front/updates";
 import { numberLabel } from "@/lib/stories/numbers";
+import { FRONT_SHOWS_NUMBERS } from "@/lib/front/front";
 import { NewSticker } from "@/components/a4/Pop";
 import { storyTime } from "@/lib/stories";
 import { pct } from "@/lib/digest/copy";
@@ -60,10 +62,12 @@ export function FrontTicker({ items }: { items: TickerItem[] }) {
 }
 
 /** One live-column item: a Ledger row with the story's number, its type and sector as tags, one line, the basis mark and a relative time. */
-export function LiveItem({ s, now, drop = false, digits = 2 }: { s: FrontStory; now: number; drop?: boolean; digits?: number }) {
-  const num = s.number != null ? <StoryNo n={s.number} /> : <StoryNo n="·" blank />;
-  return <LedgerItem r={{ key: s.id, id: `fs-${s.id}`, href: s.href, number: num, title: <>{s.domain && <BrandMark icon={s.icon} name={s.domain} size={28} className="mr-2" />}{s.headline}<NewSticker at={s.at} now={now} /></>, line: s.line,
-    tags: [s.typeName, ...(s.sectorName ? [s.sectorName] : [])], time: <time dateTime={s.at} title={storyTime(s.at)}>{relTime(s.at, now)}</time>, drop }} digits={digits} story />;
+export function LiveItem({ s, now, drop = false, digits = 2, numbers = FRONT_SHOWS_NUMBERS }: { s: FrontStory; now: number; drop?: boolean; digits?: number; numbers?: boolean }) {
+  // Pack 2 · Today prints no story numbers (FRONT_SHOWS_NUMBERS in front.ts); the row starts at its padding.
+  const num = !numbers ? undefined : s.number != null ? <StoryNo n={s.number} /> : <StoryNo n="·" blank />;
+  // Pack 3 · type and sector as quiet text tags in the kicker position; one date stamp ("22 Nov"), as Latest changes.
+  return <LedgerItem r={{ key: s.id, id: `fs-${s.id}`, href: s.href, ...(num ? { number: num } : {}), title: <><span className="row-kicker">{[s.typeName, s.sectorName].filter(Boolean).map(t => <span key={t} className="quiet-tag">{t}</span>)}</span>{s.domain && <BrandMark icon={s.icon} name={s.domain} size={28} className="mr-2" />}{s.headline}<NewSticker at={s.at} now={now} /></>, line: s.line,
+    time: <time dateTime={s.at} title={storyTime(s.at)} className="row-stamp">{shortDay(s.at)}</time>, drop }} digits={digits} story />;
 }
 
 /** E3b · the column's own heading: the count sits beside it ("Earlier this week · 6"), and a single group with the same title adds no

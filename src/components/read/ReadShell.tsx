@@ -17,7 +17,7 @@ import { Methodology } from "@/components/terminal/Methodology";
 import { useLocationParts, useModeToggle, useSectorLens } from "./lens";
 import { FreshnessLine } from "./Freshness";
 import { BRAND_NAME } from "@/lib/brand";
-import { ArrivingMark } from "@/components/brand/Motion";
+import { Nameplate } from "@/components/brand/Motion";
 
 /** `fixedSector`: the page is about one sector (a sector report); the lens shows it and changing it moves to that sector's page. */
 /** `dateline`: the front page's date and clock beside the wordmark; `segmented`: show the Read / Terminal switch as a two-part control. */
@@ -84,6 +84,12 @@ export function ShellClock() {
   </span>;
 }
 
+function ShellDate() {
+  const [date, setDate] = useState<Date | null>(null);
+  useEffect(() => { setDate(new Date()); }, []);
+  return <p className="ed-kicker masthead-date">{date ? <time dateTime={date.toISOString().slice(0, 10)}>{date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}</time> : <span aria-hidden="true">\u00a0</span>}</p>;
+}
+
 /** Tailwind classes for an item that sits in the bar from its breakpoint up (and in the Menu sheet below it). */
 const INLINE_CLS: Record<BarItem, string> = { switch: "max-md:hidden", sections: "max-lg:hidden", lock: "max-lg:hidden" };
 const SHEET_CLS: Record<BarItem, string> = { switch: "md:hidden", sections: "lg:hidden", lock: "lg:hidden" };
@@ -135,10 +141,11 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
     document.addEventListener("focusin", out); return () => document.removeEventListener("focusin", out);
   }, [open]);
   const onBarKey = (e: React.KeyboardEvent) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); menuRef.current?.focus(); } };
-  const home = <Link to="/" className="inline-flex min-h-11 shrink-0 items-center" aria-label={`${BRAND_NAME}, the front page`}><ArrivingMark height={32} /></Link>;
+  const today = loc.pathname === "/";
+  const home = <Link to="/" className="inline-flex min-h-11 shrink-0 items-center" aria-label={`${BRAND_NAME}, the front page`}><Nameplate today={today} /></Link>;
   const go = (e: React.MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); mode.go(); };
   const openGlossary = () => { setOpen(false); setOverlay("glossary"); };
-  const bar = <nav aria-label="Sections" className={INLINE_CLS.sections}><ul className="flex flex-row gap-x-5">
+  const bar = <nav aria-label="Sections" className={`shell-sections min-w-0 flex-1 ${INLINE_CLS.sections}`}><ul className="no-scrollbar flex flex-row gap-x-5 overflow-x-auto">
     {READ_BAR.map(b => <li key={b.id}><BarLink b={b} active={barActive === b.id} onGo={() => setOpen(false)} /></li>)}
     <li><MoreMenu active={barActive === "more"} path={loc.pathname} onGlossary={openGlossary} /></li>
   </ul></nav>;
@@ -159,12 +166,24 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
     <div className="digest">
       <a href="#ed-main" className="sr-only focus:not-sr-only">Skip to the content</a>
       {/* The chrome: one ink slab bar. Below 1280 px, whatever does not fit opens from one Menu button in a sheet. */}
-      <header className="c-slab shell-top no-print" data-container="slab" data-shell-row="bar" onKeyDown={onBarKey}>
-        <div className="ed-wrap shell-nav flex flex-nowrap items-center gap-x-5 py-1">
+      <header className="shell-top no-print" data-shell-row="bar" onKeyDown={onBarKey}>
+        <div className={`ed-wrap masthead ${today ? "masthead-today" : ""}`}>
           {home}
+          <div className="masthead-meta">
+            {today && <ShellDate />}
+            {dateline}
+            <FreshnessLine />
+          </div>
+        </div>
+        <div className="ed-wrap shell-nav flex flex-nowrap items-center gap-x-5 py-1">
           {bar}
           <span className="ml-auto flex shrink-0 items-center gap-x-4">
-            <ShellClock />
+            <label className="shell-sector flex shrink-0 items-center gap-2">
+              <span className="ed-kicker max-xl:sr-only">Sector</span>
+              <select value={sector} onChange={e => setSector(e.target.value)} className="ed-data min-h-11 max-w-[11rem] bg-transparent px-2" aria-label="Sector">
+                {LENS_SECTORS.map(s => <option key={s} value={s}>{sectorName(s)}</option>)}
+              </select>
+            </label>
             {modeSwitch(INLINE_CLS.switch)}
             {lock(INLINE_CLS.lock)}
             <button ref={menuRef} type="button" className="shell-menu inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center px-2 lg:hidden" aria-expanded={open} aria-controls="shell-sheet" onClick={() => setOpen(o => !o)}>{open ? "Close" : "Menu"}</button>
@@ -178,17 +197,7 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
         </div>
       </header>
       {/* One line under the bar: the lens note (only when a sector is chosen), freshness (truncating) and the sector select. */}
-      <div className="ed-wrap no-print flex flex-nowrap items-center gap-x-4" data-shell-row="sub">
-        {dateline}
-        {line && <span className="shell-fresh max-w-[45%] shrink-0 truncate" aria-live="polite" title={line} data-lens-line="">{line}</span>}
-        <FreshnessLine />
-        <label className="ml-auto flex shrink-0 items-center gap-2">
-          <span className="ed-kicker max-md:sr-only">Sector</span>
-          <select value={sector} onChange={e => setSector(e.target.value)} className="ed-data min-h-11 max-w-[11rem] border-[1.5px] border-ed-ink bg-transparent px-2" aria-label="Sector">
-            {LENS_SECTORS.map(s => <option key={s} value={s}>{sectorName(s)}</option>)}
-          </select>
-        </label>
-      </div>
+      {line && <div className="ed-wrap no-print" data-shell-row="sub"><span className="shell-fresh block truncate" aria-live="polite" title={line} data-lens-line="">{line}</span></div>}
       {sub}
       <PrintMark />
       <main id="ed-main" aria-label={label}><ShellCtx.Provider value={ctx}>{children}</ShellCtx.Provider></main>

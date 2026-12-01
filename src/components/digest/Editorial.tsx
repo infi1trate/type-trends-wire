@@ -20,7 +20,7 @@ type EditionId = "morning" | "digest" | "sectors";
 /** Digest-section pages: the editions sub-nav (Morning Line · Digest · Sector reports) plus the current edition's archive and feed. */
 export function DigestShell({ children, label, section = "digest", lens = false, note = null, edition = "digest", fixedSector, dateline, segmented }: { children: ReactNode; label: string; section?: SectionId; lens?: boolean; note?: string | null; edition?: EditionId | null; fixedSector?: { value: string; onChange: (s: string) => void }; dateline?: ReactNode; segmented?: boolean | undefined }) {
   const cur = (id: EditionId) => (edition === id ? { "aria-current": "page" as const, className: "ed-tap py-2 font-semibold no-underline" } : { className: "ed-tap py-2 no-underline" });
-  const sub = section === "digest" ? <nav aria-label="Editions" className="ed-nav no-print mt-2 border-y border-ed-ink">
+  const sub = section === "digest" ? <nav aria-label="Editions" className="ed-nav quiet-tabs no-print mt-2">
     <div className="ed-wrap"><ScrollRow className="ed-navtext gap-x-4 md:justify-between">
       <span className="flex shrink-0 items-center gap-x-4">
         <Link to="/editions" className="ed-tap py-2 no-underline">Editions</Link>
@@ -82,8 +82,8 @@ export function Swatches({ colors, label }: { colors: { hex: string; name: strin
 
 export function DigestFooter({ footer }: { footer: { methodology: string; glossary: string; rss: string; terminal: string; contact: string | null } }) {
   // The footer is a slab: ink, paper type, the mark on its pink slab.
-  return <footer className="ed-footer c-slab mt-16 pb-16 pt-8" data-container="slab">
-    <div className="ed-wrap"><Wordmark height={32} ground="ink" /></div>
+  return <footer className="ed-footer mt-16 pb-16 pt-8">
+    <div className="ed-wrap"><Wordmark height={32} ground="paper" /></div>
     <div className="ed-wrap ed-navtext mt-6 flex flex-wrap gap-x-6 gap-y-1">
       <a href={footer.methodology} className="ed-tap" {...pr(footer.methodology)}>Methodology</a>
       <a href={footer.glossary} className="ed-tap" {...pr(footer.glossary)}>Glossary</a>

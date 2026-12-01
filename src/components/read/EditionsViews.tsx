@@ -47,7 +47,7 @@ const Item = ({ s, lead = false }: { s: MorningItem; lead?: boolean }) => <artic
   <p className="ed-kicker flex flex-wrap items-center gap-2">{noDid(s.kicker)}</p>
   <h3 className={`${lead ? "ed-h1" : "ed-h3"} mt-2`}><Link to="/stories/$id" params={{ id: s.id }} className="no-underline hover:underline" {...pr(s.href)}>{s.headline}</Link></h3>
   {s.deck && <p className={lead ? "ed-standfirst mt-4" : "ed-small mt-2"}>{s.deck}</p>}
-  <p className="ed-data ed-muted mt-2 flex flex-wrap gap-x-3">{s.number != null && <span>{numberLabel(s.number)}</span>}<time dateTime={s.at}>{storyTime(s.at)}</time><Link to="/stories/$id" params={{ id: s.id }} className="ed-tap">Receipts →</Link></p>
+  <p className="ed-data ed-muted mt-2 flex flex-wrap gap-x-3">{s.number != null && <span>{numberLabel(s.number)}</span>}<time dateTime={s.at}>{storyTime(s.at)}</time><Link to="/stories/$id" params={{ id: s.id }} className="ed-tap">Read the story →</Link></p>
 </article>;
 
 function LeadSpark({ k }: { k: string }) {

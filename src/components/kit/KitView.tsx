@@ -24,6 +24,7 @@ import { Ticker } from "@/components/terminal/Chrome";
 import { Bars, DonutChart, QuarterLine, ScatterChart } from "@/components/chartkit";
 import { DataKitExamples } from "@/components/data/KitExamples";
 import { CONTAINER_RULES, Plate, Slab } from "@/components/brand/Containers";
+import { ButtonStates } from "@/components/brand/ButtonStates";
 import { Button, Byline, Container, LiveChip, LiveStamp, ModePanels, SearchInput, Segmented, Tabs, TickValue } from "./Parts";
 
 const SAMPLE: Record<TypeRoleName, string> = {
@@ -63,14 +64,14 @@ function TypeRoles({ mode }: { mode: Mode }) {
 function Controls() {
   const [mode, setMode] = useState("Read");
   return <div className="space-y-5">
-    <div className="flex flex-wrap items-center gap-3"><Button variant="primary">Primary</Button><Button variant="secondary">Secondary</Button><Button variant="raised">Raised</Button><Button variant="link">Text link</Button></div>
+    <ButtonStates />
     <div className="flex flex-wrap items-center gap-2">{STAGES.map(s => <StageWord key={s} stage={s} />)}<BasisWord b="measured" /><BasisWord b="ai" /><LiveChip /></div>
     <div className="flex flex-wrap items-center gap-2"><span className="tk-t-caption tk-c-muted">Terminal:</span><StageBadge stage="Rising" /><BasisChip basis="measured" /><BasisChip basis="ai" /><TierChip tier="headline" /></div>
     <SearchInput />
     <Segmented label="Mode" options={["Read", "Terminal"]} value={mode} onChange={setMode} />
     <Tabs label="Signal tabs" tabs={["Headline", "Decisions", "Everything"]}>{t => <p className="tk-t-small">{t} tab content.</p>}</Tabs>
     <Byline at={new Date(Date.UTC(2026, 10, 15, 21, 35)).toISOString()} basis="Measured" sites={300} />
-    <p className="tk-t-data"><Receipt href="/what-we-show" className="tk-tap underline">Receipts →</Receipt></p>
+    <p className="tk-t-data"><Receipt href="/what-we-show" className="tk-tap underline">Read more →</Receipt></p>
     <div className="min-w-0 overflow-hidden"><Ticker /></div>
   </div>;
 }
@@ -96,7 +97,7 @@ export function KitView() {
       <p className="ed-caption mt-2">Theme “{ACTIVE_THEME}” · forecast run {d.run_id ?? "—"} · {d.published} published stories · {d.composites} composite signals</p>
     </header>
 
-    <Section id="kit-type" title={KIT_SECTIONS[0].title} note={`The mark is the kit's outlined drawing of “${BRAND_NAME}”, always brand ink; in dark mode it sits on its pink slab. Product line: ${BRAND_LINE}.`}>
+    <Section id="kit-type" title={KIT_SECTIONS[0].title} note={`The mark is the kit's outlined drawing of “${BRAND_NAME}”, always brand ink; the masthead sits directly on paper. Product line: ${BRAND_LINE}.`}>
       <ModePanels>{m => <TypeRoles mode={m} />}</ModePanels>
     </Section>
     <Section id="kit-colour" title={KIT_SECTIONS[1].title} note="Semantic tokens only, named by role. Values shown per mode; “currentColor” means the chip takes the surrounding text colour.">
@@ -115,7 +116,7 @@ export function KitView() {
         <LiveStamp at={d.computed_at} /><p className="ed-caption"><NextCheck /></p>
       </div>}</ModePanels>
     </Section>
-    <Section id="kit-containers" title={KIT_SECTIONS[4].title} note="The brand's eight containers, with their rules built in. A hard shadow exists only on Raised and Sticker; only Sticker is round. Rules: /brand/containers.">
+    <Section id="kit-containers" title={KIT_SECTIONS[4].title} note="Rare outlines, one hairline per boundary, grouping by space and tone. Raised has a short shadow and small radius; Sticker stays round. Rules: /brand/containers.">
       <ModePanels>{() => <div className="grid grid-cols-1 gap-4">{CONTAINERS.map(k => <div key={k}><Container kind={k} /><p className="ed-caption mt-1">{CONTAINER_RULES[k].use}</p></div>)}</div>}</ModePanels>
     </Section>
     <Section id="kit-images" title={KIT_SECTIONS[5].title} note={d.crop ? `On the latest stored crop (${d.crop.domain}); credit and links are unchanged under every treatment. Pages use “none”.` : voiced("kit.kitView.2")}>

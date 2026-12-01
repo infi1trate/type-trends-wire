@@ -24,6 +24,8 @@ import { FRAME_LABEL, storyFrames } from "@/lib/stories/frames";
 import { fxCapture } from "@/lib/data-stories/fixtures";
 import { CaptureFrame } from "@/components/data/Figures";
 import { ScrollRow } from "@/components/read/ScrollRow";
+import { ButtonStates } from "@/components/brand/ButtonStates";
+import { LINE_RULES } from "@/components/brand/Containers";
 
 const K = BRAND_KIT, C = K.color;
 const LIGHT = activeTheme.modes.light;
@@ -213,7 +215,7 @@ function ModeSample({ mode }: { mode: Mode }) {
     <div className="mt-4"><Wordmark height={28} ground="auto" /></div>
     <Plate className="mt-4"><p className="ed-kicker">No. 45 · Today</p><p className="ed-h4 mt-2">Almost no dev tools brand uses lifestyle photography</p></Plate>
     <Card className="mt-4"><p className="ed-small">A card you read from.</p><p className="mt-2 flex flex-wrap gap-2"><span className="ed-badge" data-stage="rising">Rising</span><BasisWord b="measured" /><BasisWord b="ai" /></p></Card>
-    <div className="mt-4"><Raised>Receipts →</Raised></div>
+    <div className="mt-4"><Raised>Read the story →</Raised></div>
   </figure>;
 }
 
@@ -267,13 +269,15 @@ export function BrandContainers() {
       </li>)}</ul>
     </Screen>
     <Screen id="k-map" label="The front page" title="Its container map">
-      <div className="space-y-2 border-[1.5px] border-ed-ink p-2" data-container-map="" aria-label="The front page's containers, top to bottom">
-        {[["slab", "Slab: the chrome (the mark on its pink slab, six sections, the live dot, Read / Terminal)"], ["slab", "Slab: the ticker"], ["sheet", "Sheet: the date and the state, pinned left and right"], ["plate", "Plate: the lead (the one per screen), with a Raised “Receipts” button"], ["rulebox", "Rule box: Moving now"]].map(([k, t], i) => <MapBox key={i} kind={k as never} text={t!} />)}
+      <div className="space-y-4" data-container-map="" aria-label="The front page's containers, top to bottom">
+        {[["sheet", "Sheet: the black nameplate on paper and quiet section navigation"], ["slab", "Slab: the ticker"], ["sheet", "Sheet: the date and the state, pinned left and right"], ["plate", "Plate: the lead (the one per screen), with a Raised “Receipts” button"], ["rulebox", "Rule box: Moving now"]].map(([k, t], i) => <MapBox key={i} kind={k as never} text={t!} />)}
         <div className="grid grid-cols-3 gap-2"><div className="col-span-2 space-y-2"><MapBox kind="sheet" text="Ledger: the live column, under its time headings; new stories wait behind a Sticker" tall /></div><div className="space-y-2"><MapBox kind="card" text="Card: chart of the day" /><MapBox kind="rulebox" text="Rule box: your sector" /></div></div>
-        {[["rulebox", "Rule box: editions"], ["rulebox", "Rule box: studies"], ["slab", "Slab: the footer"]].map(([k, t], i) => <MapBox key={`b${i}`} kind={k as never} text={t!} />)}
+        {[["rulebox", "Rule box: editions"], ["rulebox", "Rule box: studies"], ["sheet", "Sheet: the footer"]].map(([k, t], i) => <MapBox key={`b${i}`} kind={k as never} text={t!} />)}
       </div>
     </Screen>
     <Screen id="k-rules" label="Rules" title="Five container rules"><Rules rules={CONTAINER_LAWS} /></Screen>
+    <Screen id="k-lines" label="Lines" title="One line level per unit"><Rules rules={LINE_RULES} /></Screen>
+    <Screen id="k-buttons" label="Controls" title="Raised, secondary and quiet"><ButtonStates /></Screen>
   </BrandShell>;
 }
 function MapBox({ kind, text, tall }: { kind: "slab" | "sheet" | "plate" | "rulebox" | "card"; text: string; tall?: boolean }) {

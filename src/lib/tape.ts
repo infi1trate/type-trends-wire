@@ -9,6 +9,7 @@ import { REVERSED_LABEL } from "./reversal";
 import { CAROUSEL_LABEL } from "./carousel";
 import { oneHeadline } from "./headline-text";
 import { tapeSentence } from "./tape-sentence";
+import { changeSentence, changeStamp } from "./front/change-sentence";
 
 // U3: the dates are formatted by labels.ts (one set of formats for both views); kept under their tape names.
 export { shortDay as tapeDate, betweenDays as betweenDates } from "./labels";
@@ -120,7 +121,7 @@ const pageName = (p: string | null | undefined) => `${p && p !== "home" ? p : "h
  * sighting first, and when it was seen on more than one page the line ends with the pages ("home page, product page"). Pure; order kept.
  */
 /** E3: a line in the latest changes' parts, for lists that set them apart (the front page's tape): brand name, what changed, when, its marks. */
-export type TapeParts = { name: string; what: string; when: string; marks: string[]; sentence?: string };
+export type TapeParts = { name: string; what: string; when: string; marks: string[]; sentence?: string; line?: string; day?: string; range?: string | null };
 export function tapeRows<E extends TapeEvent>(events: E[], labels: (e: E) => TapeLabels = () => ({}), name?: (domain: string) => string | null | undefined, opts: TapeOpts = {}): (E & { tape: string; also: number[]; pages: string[]; parts: TapeParts })[] {
   const key = (e: E) => `${e.domain}|${e.detected_at.slice(0, 10)}|${tapeWhat({ ...e, page_type: "home" }, opts)}`;
   const groups = new Map<string, E[]>();
@@ -135,7 +136,7 @@ export function tapeRows<E extends TapeEvent>(events: E[], labels: (e: E) => Tap
     const base = pages.length > 1 ? { ...first, page_type: "home" } : first;
     const line = tapeLine(base, l, name?.(e.domain), opts);
     const parts: TapeParts = { name: brandName(base.domain, name?.(e.domain)), what: `${tapeWhat(base, opts)}${pages.length > 1 ? ` · ${pages.join(", ")}` : ""}`, when: changeWhen(base), marks: tapeLabels(l) };
-    if (opts.sentences) { const s = tapeSentence(base, parts.name, pages.length > 1 ? pages : undefined); if (s) parts.sentence = s; }
+    if (opts.sentences) { const s = tapeSentence(base, parts.name, pages.length > 1 ? pages : undefined); if (s) parts.sentence = s; const st = changeStamp(base); parts.line = changeSentence(base, pages.length > 1 ? pages : undefined); parts.day = st.day; parts.range = st.range; }
     out.push({ ...e, tape: pages.length > 1 ? `${line} · ${pages.join(", ")}` : line, also: g.filter(x => x.id !== e.id).map(x => x.id), pages, parts });
   }
   return out;

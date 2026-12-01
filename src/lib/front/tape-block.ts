@@ -41,3 +41,5 @@ export function withAssetLines(t: FrontTape, extra: readonly FrontTapeLine[]): F
 /** "61 changes confirmed in the last 14 days" / "1 change …". */
 export const confirmedText = (n: number, days = FRONT_TAPE_DAYS) => `${n} ${n === 1 ? "change" : "changes"} confirmed in the last ${days} days`;
 export const unconfirmedText = (n: number) => `${n} still unconfirmed`;
+/** Pack 3 · Today's one summary line under the heading: "23 confirmed in the last 14 days" (the unconfirmed count stays on the all-changes page). */
+export const confirmedSummary = (n: number, days = FRONT_TAPE_DAYS) => `${n} confirmed in the last ${days} days`;

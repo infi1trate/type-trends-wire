@@ -335,3 +335,10 @@
 - [ ] After the V2 build is deployed: `bun scripts/v3-backlist.ts --deployed` (11 stories shown as published; 114 retired and 21 held are not rewritten).
 - [ ] Eight study texts and the two Digest editions to Voice guide 2 — needs writer calls (same allowance).
 - [ ] Word-list pass on chart captions ("of tracked homepages"), 404/library-not-found, Data view, empty states.
+
+# Elevation pack 1 · draft only
+- [x] Shared rare-line rule, refined controls, logo tiles, paper masthead and Terminal spacing.
+- [x] Explicit button specimens and targeted behavior/token tests.
+- [x] Four-page desktop/phone check; inserted 38 additional example brands, Stripe card, 12 example changes and third wire item.
+- [ ] Read-back of new directory/card/tape examples — existing cached pages still showed old content; no cache/performance changes within this pack.
+- [ ] Example picture/logo media and matched CLS/performance audit — credit cap; no publish/accept.

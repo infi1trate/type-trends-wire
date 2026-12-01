@@ -63,9 +63,10 @@ describe("live column", () => {
 });
 
 describe("never dead, never fake", () => {
-  it("QUIET fills the column with Earlier this week and a labelled, dated From the archive", () => {
+  it("QUIET fills Also this week from the week's stories and shows a labelled, dated From the archive", () => {
     const m = frontModel(quietInput());
-    expect(m.column.groups.map(g => g.title)).toEqual(["Earlier this week"]);
+    expect([m.also.map(a => a.id), m.alsoFilled]).toEqual([["move:1", "news:1"], true]);
+    expect(m.column.groups.map(g => g.title)).toEqual([]);
     expect(m.sections.archive).toBe(true);
     expect(m.archive.map(a => [a.id, a.date, a.match])).toEqual([
       ["old:2025", "18 November 2025", "Same week in 2025"],

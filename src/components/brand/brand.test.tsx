@@ -54,12 +54,11 @@ describe("the mark", () => {
     expect(markSvg(40, "ink")).toContain(`fill="${SLAB.ink}"`);
     expect(markSvg(40, "paper")).not.toContain("<rect");
   });
-  it("the shell, the footer and the terminal draw the mark on its ink slab; the s monogram comes from the kit's s", () => {
-    // The Read shell's mark is the arriving mark: the same Wordmark on its ink slab, drawn letter by letter.
-    expect(readFileSync("src/components/read/ReadShell.tsx", "utf8")).toMatch(/<ArrivingMark height=\{\d+\}/);
-    expect(readFileSync("src/components/brand/Motion.tsx", "utf8")).toMatch(/<Wordmark height=\{height\} ground="ink"/);
-    expect(readFileSync("src/components/digest/Editorial.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="ink"/);
-    expect(readFileSync("src/components/terminal/Chrome.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="ink"/);
+  it("the elevated shell, footer and terminal use the black drawing on paper; the s monogram comes from the kit's s", () => {
+    expect(readFileSync("src/components/read/ReadShell.tsx", "utf8")).toMatch(/<Nameplate today=\{today\}/);
+    expect(readFileSync("src/components/brand/Motion.tsx", "utf8")).toMatch(/ground="paper" decorative letters=\{today\}/);
+    expect(readFileSync("src/components/digest/Editorial.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="paper"/);
+    expect(readFileSync("src/components/terminal/Chrome.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="paper"/);
     const { container } = render(<Monogram height={30} />);
     expect(container.querySelector("path")!.getAttribute("d")).toBe(MARK_PATHS.s.d);
   });
@@ -82,9 +81,8 @@ describe("containers", () => {
     const css = readFileSync("src/styles.css", "utf8");
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /--tk-shadow-(raised|sticker|pressed)/.test(m[2]!));
     expect(rules.length).toBeGreaterThan(0);
-    // S1 (owner's brief, 23 Nov): the brand tiles and "Moved this week" cards take the hard shadow on hover/focus (they are pressed),
-    // and the front lead's picture stack wears it; nothing else.
-    for (const r of rules) expect(r[1]!.trim(), r[1]).toMatch(/^(\.c-(raised|sticker)\b|\.digest \.(brand-tile|moved-card|study-card|empty-state|lead-stack)\b)/);
+    // Elevation: no hard shadows on pictures, directory tiles or side modules.
+    for (const r of rules) expect(r[1]!.trim(), r[1]).toMatch(/^\.c-(raised|sticker)\b/);
     const code = walk("src").filter(f => /\.(tsx?|css)$/.test(f) && !f.endsWith(".test.ts") && !f.endsWith(".test.tsx") && !f.includes("/theme/") && !f.endsWith("styles.css"));
     expect(code.filter(f => /--tk-shadow-(raised|sticker|pressed)|shadow\.(raised|sticker)/.test(readFileSync(f, "utf8")))).toEqual([]);
   });
@@ -93,7 +91,7 @@ describe("containers", () => {
     const round = [...css.matchAll(/([^{}]+)\{([^{}]*--tk-radius-sticker[^{}]*)\}/g)].map(m => m[1]!.trim());
     expect(round.sort()).toEqual([".c-sticker", ".shell-dot"]);
   });
-  it("the front page renders exactly one Plate (the lead) in every state, and none when there is no lead", async () => {
+  it("the lead band is Today's one loud thing: exactly one data-lead-band, no .c-plate box, none when there is no lead", async () => {
     const { FrontView } = await import("@/components/read/FrontView");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 304 })));
     const busy = frontModel(input({ stories: [0, 1, 2, 3].map(i => st(`b${i}`, { happened_at: iso(NOW - (i + 1) * H) })) }));
@@ -102,9 +100,11 @@ describe("containers", () => {
     const none = frontModel(input({ stories: [] }));
     for (const [name, m] of [["busy", busy], ["steady", steady], ["quiet", quiet], ["none", none]] as const) {
       const { container, unmount } = await renderInRouter(() => <FrontView m={m} />);
-      expect(container.querySelectorAll('[data-container="plate"]').length, name).toBe(m.lead ? 1 : 0);
-      if (m.lead) expect(container.querySelector('[data-container="plate"] [data-container="raised"]')?.textContent, name).toContain("Receipts");
-      expect(container.querySelectorAll('[data-container="slab"]').length, name).toBeGreaterThanOrEqual(3);
+      expect(container.querySelectorAll("[data-lead-band]").length, name).toBe(m.lead ? 1 : 0);
+      expect(container.querySelectorAll('.c-plate, [data-container="plate"]').length, name).toBe(0);
+      if (m.lead) expect(container.querySelector('[data-lead-band] [data-container="raised"]')?.textContent, name).toContain("Read the story");
+      // Elevation moves chrome and footer to paper; the existing ticker remains the ink band.
+      expect(container.querySelectorAll('.shell-top.c-slab, .ed-footer.c-slab').length, name).toBe(0);
       unmount();
     }
     expect([busy.state, steady.state, quiet.state]).toEqual(["busy", "steady", "quiet"]);

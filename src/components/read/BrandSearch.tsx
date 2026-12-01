@@ -7,6 +7,6 @@ export function CompareBrandSearch({ brands, exclude=[], onChoose }: { brands: r
   const [q,setQ]=useState("");
   const rows=brands.filter(r=>!exclude.includes(r.domain)&&`${r.name??""} ${r.domain}`.toLowerCase().includes(q.toLowerCase())).slice(0,8);
   return <div className="min-w-0"><BrandSearchInput label="Compare with…" value={q} onChange={setQ}/>
-    {q&&<ul className="border border-rule">{rows.map(r=><li key={r.domain}><Button variant="ghost" className="ed-data min-h-11 w-full justify-start rounded-none" onClick={()=>onChoose(r.domain)}>{r.name??r.domain} · {r.domain}</Button></li>)}{!rows.length&&<li className="ed-caption p-3">No brand matches.</li>}</ul>}
+    {q&&<ul className="search-results">{rows.map(r=><li key={r.domain}><Button variant="ghost" className="ed-data min-h-11 w-full justify-start rounded-none" onClick={()=>onChoose(r.domain)}>{r.name??r.domain} · {r.domain}</Button></li>)}{!rows.length&&<li className="ed-caption p-3">No brand matches.</li>}</ul>}
   </div>;
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FRONT_PICTURE_MEDIA, firstOf, frontPicture, linkHeader, planPicture, LEAD_SIZES } from "./first-paint";
 import { LeadPicture } from "@/components/read/LeadPicture";
+import { HeroPicture } from "@/components/read/FrontHero";
 import type { LeadItem, LeadPlan } from "./lead-picture";
 
 const item = (d: string, srcSet: string | null = `/thumbs/${d}/2026-11-22-desktop-320w.webp 320w, /thumbs/${d}/2026-11-22-desktop-640w.webp 640w, /thumbs/${d}/2026-11-22-desktop.webp 1280w`): LeadItem => ({
@@ -16,13 +17,13 @@ const firstImg = (html: string) => {
 };
 
 describe("C1b · the announced picture is the one the lead slot draws first", () => {
-  it("Today's two-picture stack: the first picture with the stack's sizes, from 1024 px only; the second does not ask for high priority", () => {
+  it("Today's hero announces one picture, the one it draws, with the hero's sizes at every width", () => {
     const p = plan("mosaic", [item("vercel.com"), item("netlify.com")]);
-    const html = renderToStaticMarkup(<LeadPicture plan={p} compact stack tileSizes={LEAD_SIZES.frontMosaic} />);
+    const html = renderToStaticMarkup(<HeroPicture i={p.items[0]!} />);
     const img = firstImg(html), hint = planPicture(p, "front")!;
-    expect({ href: hint.href, srcSet: hint.srcSet, sizes: hint.sizes }).toEqual({ href: img.href, srcSet: img.srcSet, sizes: img.sizes });
-    expect(hint.media).toBe(FRONT_PICTURE_MEDIA);
-    expect((html.match(/<img [^>]*>/g) ?? []).map(t => /fetchPriority="high"/.test(t))).toEqual([true, false]);
+    expect({ href: hint.href, srcSet: hint.srcSet, sizes: hint.sizes, media: hint.media }).toEqual({ href: img.href, srcSet: img.srcSet, sizes: LEAD_SIZES.hero, media: null });
+    expect(img.sizes).toBe("(min-width: 1024px) 50vw, 100vw");
+    expect((html.match(/<img [^>]*>/g) ?? []).map(t => /fetchPriority="high"/.test(t))).toEqual([true]);
   });
   it.each([["pair", 2], ["single", 1], ["mosaic", 4]] as const)("a story's %s plan: the first picture with the sizes LeadPicture gives it, at every width", (kind, n) => {
     const p = plan(kind, ["a.com", "b.com", "c.com", "d.com"].slice(0, n).map(d => item(d)));

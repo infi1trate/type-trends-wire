@@ -26,7 +26,7 @@ import { TakeAway } from "./TakeAway";
 import { CompareEntry } from "./CompareEntry";
 import { ReadFooter } from "./Bits";
 import { Ledger } from "@/components/brand/Ledger";
-import { Card, Raised } from "@/components/brand/Containers";
+import { Card, Raised, Secondary } from "@/components/brand/Containers";
 import { FigureView } from "@/components/data/Figures";
 import { BeforeAfter, CoverFigure, CropFallback, CropFigure } from "./Evidence";
 import { BrandMark, MarkedName } from "./BrandMark";
@@ -141,8 +141,8 @@ function BrandBody({ b, parts, bare = false }: { b: CardIn; parts: Parts; bare?:
       headline: <>
         <IdentityCard b={b} />
         <div className="no-print mt-6 flex flex-wrap gap-4" data-brand-actions="">
-          <Raised href={b.actions.watch}>Watch this brand</Raised>
-          <Raised href={b.actions.compare}>Audit a page against it</Raised>
+          <Raised href={b.actions.watch}>Watch this brand <span className="action-arrow" aria-hidden="true">→</span></Raised>
+          <Secondary href={b.actions.compare}>Audit a page against it</Secondary>
         </div>
         <div className="no-print mt-5 min-h-24 max-w-lg"><PartBoundary quiet><Suspense fallback={<div className="min-h-24" aria-busy="true"/>}><CompareEntry domain={b.domain}/></Suspense></PartBoundary></div>
         {b.lastMove && <p className="ed-standfirst mt-8 max-w-[62ch]">{b.lastMove.text}<span className="ed-caption mt-1 block">{storyTime(b.lastMove.at)}</span></p>}

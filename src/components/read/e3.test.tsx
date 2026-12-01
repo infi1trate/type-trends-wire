@@ -1,4 +1,5 @@
 // Phase E3 · the front page and the navigation, with the three corrections that open it (sale wording, exact quotations, how a census
+import { readFileSync } from "node:fs";
 // is read). Concrete values come from the owner's brief.
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
@@ -94,20 +95,21 @@ describe("E3 · part 1: navigation", () => {
 
 const today = (k: number) => iso(NOW - (k + 1) * H); // NOW is 14:00 UTC: k < 13 stays on the same UTC day
 describe("E3 · part 2: the front page", () => {
-  it("with five stories today the lead takes one and Also today four; none of them repeats in the list below", () => {
+  it("with five stories today the lead takes one and Also today up to three; none of them repeats in the list below", () => {
     const stories = [0, 1, 2, 3, 4].map(k => st(`s${k}`, { score: 60 + k, happened_at: today(k), number: 80 + k })).concat([st("old", { happened_at: iso(NOW - 2 * D) })]);
     const m = frontModel(input({ stories }));
     expect(m.lead?.story.id).toBe("s4");
-    expect(m.also.map(a => a.id)).toEqual(["s3", "s2", "s1", "s0"]);
-    expect(m.column.items.map(i => i.id)).toEqual(["old"]);
+    expect(m.also.map(a => a.id)).toEqual(["s3", "s2", "s1"]);
+    expect(m.alsoFilled).toBe(false);
+    expect(m.column.items.map(i => i.id)).toEqual(["s0", "old"]);
   });
-  it("with one story today Also today is not drawn", async () => {
-    const m = frontModel(input({ stories: [st("only", { happened_at: today(1) }), st("old", { happened_at: iso(NOW - 2 * D) })] }));
-    expect([m.also.length, m.sections.also]).toEqual([0, false]);
+  it("with one story today Also fills from earlier days (this week only) and the heading reads Also this week", async () => {
+    const m = frontModel(input({ stories: [st("only", { happened_at: today(1) }), st("old", { happened_at: iso(NOW - 2 * D) }), st("ancient", { happened_at: iso(NOW - 30 * D) })] }));
+    expect([m.also.map(a => a.id), m.sections.also, m.alsoFilled]).toEqual([["old"], true, true]);
     const r = await renderInRouter(() => createElement(FrontView, { m }), "/");
-    expect(r.container.querySelector("[data-front-also]")).toBeNull();
+    expect(r.container.querySelector("#front-also")?.textContent).toBe("Also this week");
   });
-  it("a census card shows its count large above the headline; a card without a picture has no frame", async () => {
+  it("a census card shows its count large above the headline; a card without a picture has no border and draws no picture", async () => {
     const census = st("census:agents:2026-W47", { type: "roundup", headline: "Sixteen tracked homepages have ‘agents’ in the headline", happened_at: today(2), score: 40,
       facts: [{ text: "16 of 162 tracked homepages whose headline we can read", href: "/brands", basis: "measured", kind: "count" }] as never });
     const m = frontModel(input({ stories: [st("lead", { score: 90, happened_at: today(1), domains: ["netlify.com"] }), census] }));
@@ -119,6 +121,18 @@ describe("E3 · part 2: the front page", () => {
     expect(el.querySelector("[data-census-count]")!.textContent).toBe("16 of 162");
     expect(el.querySelector("[data-census-count]")!.compareDocumentPosition(el.querySelector("h3")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(el.querySelector("[data-also-picture], img")).toBeNull();
+    expect(el.className).not.toMatch(/\bborder\b|c-card|c-rulebox/);
+    expect(readFileSync("src/styles.css", "utf8")).not.toMatch(/\.also-card \{[^}]*border:\s*(?!0)/);
+  });
+  it("a census lead with a figure and no picture opens in the type layout with its count large", async () => {
+    const lead = st("census:agents:2026-W49", { type: "roundup", headline: "Agents get top billing on homepages", happened_at: today(1), score: 90,
+      facts: [{ text: "16 of 162 tracked homepages whose headline we can read", href: "/brands", basis: "measured", kind: "count" }] as never });
+    const m = frontModel(input({ stories: [lead] }));
+    const r = await renderInRouter(() => createElement(FrontView, { m }), "/");
+    const band = r.container.querySelector("[data-lead-band]")!;
+    expect(band.getAttribute("data-lead-layout")).toBe("type");
+    expect(band.querySelector('[data-lead-figure="count"]')?.textContent).toContain("16 of 162");
+    expect(band.querySelector("img")).toBeNull();
   });
   it("the tape shows eight confirmed lines and no unconfirmed one, and counts both", () => {
     const pass = (f: string): Check => ({ verdict: "pass", pass: [f], fields: { [f]: { verdict: "pass", failed: [], before: 2, after: 2, beforeHours: 12, afterHours: 12, transitions: 1, lastBefore: iso(NOW - 3 * D), firstAfter: iso(NOW - 2 * D) } } });

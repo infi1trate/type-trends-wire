@@ -33,7 +33,12 @@ export function useFirstView<T extends Element>(duration: number, threshold = 0.
 
 /** The mark in the shell. On the first page of a session the head script sets html[data-arrive] and CSS lifts the letters in. */
 export function ArrivingMark({ height }: { height: number }) {
-  return <span className="m-arrive inline-flex" data-motion-pattern="arrive"><Wordmark height={height} ground="ink" decorative letters /></span>;
+  return <span className="m-arrive inline-flex" data-motion-pattern="arrive"><Wordmark height={height} ground="paper" decorative letters /></span>;
+}
+
+/** The existing Arrive letter gesture, held still for most of a quiet cycle; the SVG's final box is always reserved. */
+export function Nameplate({ today }: { today: boolean }) {
+  return <span className={`nameplate ${today ? "nameplate-today" : "nameplate-compact"}`} data-motion-pattern={today ? "arrive-loop" : undefined}><Wordmark height={today ? 120 : 40} ground="paper" decorative letters={today} /></span>;
 }
 
 /** Count: a figure that rolls to its value the first time it enters view. The text is the final value until then. */

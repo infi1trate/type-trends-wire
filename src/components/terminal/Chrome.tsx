@@ -37,7 +37,7 @@ export function FKeys({ active, onSelect }: { active: PanelId; onSelect: (p: Pan
           key={s.id}
           onClick={() => onSelect(s.terminal)}
           aria-current={current === s.id ? "page" : undefined}
-          className={`label h-full shrink-0 border-l border-rule px-2 last:border-r ${
+          className={`label min-h-11 h-full shrink-0 px-3 ${
             current === s.id ? "bg-ink text-void" : "text-g500 hover:text-ink"
           }`}
         >
@@ -56,18 +56,18 @@ export function TabRow({ active, onSelect, sector, onSector, readHref, onRead }:
       <div role="tablist" aria-label={`${sectionById(sectionOf(active)).label} tabs`} className="no-scrollbar flex min-w-0 flex-1 basis-full overflow-x-auto border-b border-rule md:basis-0 md:border-b-0">
         {tabs.map(t => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => onSelect(t.id)}
-            className={`label min-h-11 shrink-0 border-r border-rule px-3 md:min-h-8 ${tab === t.id ? "text-ink underline decoration-highlight decoration-2 underline-offset-4" : "text-g500 hover:text-ink"}`}>{t.label}</button>
+            className={`label min-h-11 shrink-0 px-3 ${tab === t.id ? "text-ink underline decoration-highlight decoration-2 underline-offset-4" : "text-g500 hover:text-ink"}`}>{t.label}</button>
         ))}
         <span className="label hidden items-center px-3 text-g500 lg:flex">[ ] OR ← → · ` READ</span>
       </div>
       <div className="flex shrink-0 items-center gap-2 px-3">
         <label className="label flex items-center gap-1 text-g500">SECTOR
-          <select value={sector} onChange={e => onSector(e.target.value)} className="label min-h-11 border border-rule bg-void px-1 text-ink md:min-h-6">
+          <select value={sector} onChange={e => onSector(e.target.value)} className="label min-h-11 bg-void px-1 text-ink">
             {LENS_SECTORS.map(s => <option key={s} value={s}>{sectorName(s).toUpperCase()}</option>)}
           </select>
         </label>
         <span className="label hidden text-ink sm:inline" aria-live="polite">{showingText(sector).toUpperCase()}</span>
-        <a href={readHref} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onRead(); }} className="label inline-flex min-h-11 items-center border border-rule px-2 text-ink hover:bg-ink hover:text-void md:min-h-6" title="Switch to Read mode (`)">READ ⇄</a>
+        <a href={readHref} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onRead(); }} className="label inline-flex min-h-11 items-center px-2 text-ink hover:underline" title="Switch to Read mode (`)">READ ⇄</a>
       </div>
     </div>
   );
@@ -80,9 +80,9 @@ export function TopBar({ active, onSelect }: { active: PanelId; onSelect: (p: Pa
     ? `${pad(new Date(ingest).getUTCHours())}:${pad(new Date(ingest).getUTCMinutes())} UTC`
     : "—";
   return (
-    <header className="flex h-10 items-stretch border-b border-rule bg-g900 text-label">
+    <header className="terminal-top flex min-h-11 items-stretch border-b border-rule bg-g900 text-label">
       <div className="flex shrink-0 items-center gap-2 px-3">
-        <h1 className="flex items-center"><Wordmark height={18} ground="ink" /></h1>
+        <h1 className="terminal-nameplate flex items-center"><Wordmark height={24} ground="paper" /></h1>
         <span className="label normal-case text-g500">v0.1</span>
       </div>
       <div className="hidden min-w-0 flex-1 md:block">
@@ -94,10 +94,10 @@ export function TopBar({ active, onSelect }: { active: PanelId; onSelect: (p: Pa
           <span className="text-ink">LIVE</span>
         </span>
         <Clock />
-        <span className="hidden text-g500 2xl:inline">
+        <span className="hidden text-g500 min-[1800px]:inline">
           LAST WIRE INGEST <span className="inline-block min-w-[9ch] text-ink">{ingestStr}</span>
         </span>
-        <span className="hidden text-g500 2xl:inline">TYPE SNAPSHOT <span className="inline-block min-w-[10ch] text-ink">{snapshot ?? "—"}</span></span>
+        <span className="hidden text-g500 min-[1800px]:inline">TYPE SNAPSHOT <span className="inline-block min-w-[10ch] text-ink">{snapshot ?? "—"}</span></span>
       </div>
     </header>
   );

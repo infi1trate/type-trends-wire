@@ -235,7 +235,15 @@ export function exploreSide(stream: Numbered[], now: number, patternKeys: Set<st
 }
 // ALSO TODAY (E3) ------------------------------------------------------------------------------------------------------------------
 /** The other stories of the day beside the lead, at most this many, as cards. */
-export const ALSO_MAX = 4;
+export const ALSO_MAX = 3;
+/** Today prints no story numbers (Pack 2). Numbers stay stored and every other page shows them; flip this to bring them back on Today. */
+export const FRONT_SHOWS_NUMBERS = false;
+/** Also today's fill: when fewer than ALSO_MAX stories ran today, the newest earlier published stories (never the lead, never launches). */
+export function alsoFill(stories: Numbered[], taken: ReadonlySet<string | null | undefined>, now: number, need: number): Numbered[] {
+  if (need <= 0) return [];
+  const dayStart = Date.parse(`${utcDay(now)}T00:00:00Z`);
+  return stories.filter(s => !taken.has(s.id) && s.type !== "launch" && Date.parse(s.happened_at) < dayStart && Date.parse(s.happened_at) >= dayStart - 6 * 864e5).sort((a, b) => b.happened_at.localeCompare(a.happened_at) || a.id.localeCompare(b.id)).slice(0, need);
+}
 /** Today's stories (the column's Last hour and Today groups) other than the lead, in rank order (as the lead is chosen), at most four. */
 export function alsoToday(stories: Numbered[], leadId: string | null, sector: string, now: number, max = ALSO_MAX): Numbered[] {
   const today = stories.filter(s => s.id !== leadId && s.type !== "launch" && (groupOf(s.happened_at, now) === "hour" || groupOf(s.happened_at, now) === "today"));
@@ -270,7 +278,7 @@ export type FrontInput = {
 };
 /** A Studies row (E4): "No. N" and the written headline (the question when no stored home exists yet). */
 export type DataShelfItem = { slug: string; number: number; question: string; href: string; headline?: string };
-export type CollectionShelfItem = { slug: string; number: number; title: string; href: string };
+export type CollectionShelfItem = { slug: string; number: number; title: string; href: string; deck?: string };
 export function frontModel(i: FrontInput) {
   const stream = streamOf(i.stories) as Numbered[], ranked = stream.filter(s => s.type !== "launch");
   const state = pageState(ranked.map(s => s.happened_at), i.now);
@@ -287,7 +295,9 @@ export function frontModel(i: FrontInput) {
       evidence: mine?.plan && LEAD_PICTURE_KINDS.has(mine.plan.kind) ? { kind: "plan", plan: mine.plan, spark: sparkOf() } : crops ? { kind: "crops", ...crops } : mine?.crop ? { kind: "crop", ...mine.crop } : mine?.cover ? { kind: "card", cover: mine.cover } : sparkOf() ? { kind: "spark", ...sparkOf()! } : null };
   }
   // E3: today's other stories sit in Also today as cards; the ruled list below ("Earlier this week") keeps everything else.
-  const also = alsoToday(inFormat as Numbered[], picked?.story.id ?? null, i.sector, i.now).map(x => frontWith(x, i.icons)), above = new Set([picked?.story.id, ...also.map(a => a.id)]);
+  const todayAlso = alsoToday(inFormat as Numbered[], picked?.story.id ?? null, i.sector, i.now);
+  const filled = alsoFill(inFormat as Numbered[], new Set([picked?.story.id, ...todayAlso.map(a => a.id)]), i.now, ALSO_MAX - todayAlso.length);
+  const also = [...todayAlso, ...filled].map(x => frontWith(x, i.icons)), alsoFilled = filled.length > 0, above = new Set([picked?.story.id, ...also.map(a => a.id)]);
   const items = inFormat.filter(s => !above.has(s.id) && groupOf(s.happened_at, i.now) !== null).slice(0, COLUMN_MAX).map(x => frontWith(x, i.icons));
   const quiet = state === "quiet";
   const archive = quiet && shows(i.format, "live") ? archiveFill(ranked, i.archiveMoves, i.now) : [];
@@ -312,7 +322,7 @@ export function frontModel(i: FrontInput) {
   return {
     now: new Date(i.now).toISOString(), today: utcDay(i.now), sector: i.sector, format: i.format, state,
     ticker: tickerOf(i.signals), freshness: i.freshness,
-    lead, also,
+    lead, also, alsoFilled,
     moving: movingShown ? { items: i.moving.items, line: movingLine(i.moving), comparison: i.moving.pair ? `Between forecast run ${i.moving.pair.earlier.id} and run ${i.moving.pair.latest.id}, ${i.moving.pair.days} days apart, across all sectors.` : null } : null,
     column: { items, quiet, groups },
     /** D1b · stories from before this week under the column (≤ 5, from 1024 px only), so the two columns end together. */

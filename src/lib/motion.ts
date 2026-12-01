@@ -21,7 +21,8 @@ export const TERMINAL_MOTION = ["live-dot", "cursor"] as const;
 /** CSS keyframe names allowed to run `infinite`, and the loop each one is. */
 /** `glisten` is the loading placeholder's sweep (P1): it runs only while a deferred section is on its way, never on content, and stops
  * under reduced motion. */
-export const LOOP_KEYFRAMES: Record<string, (typeof MOTION_LOOPS)[number] | "cursor" | "placeholder"> = { crawl: "ticker", "pulse-dot": "live-dot", blink: "cursor", glisten: "placeholder" };
+export const LOOP_KEYFRAMES: Record<string, (typeof MOTION_LOOPS)[number] | "cursor" | "placeholder" | "nameplate"> = { crawl: "ticker", "pulse-dot": "live-dot", blink: "cursor", glisten: "placeholder", "nameplate-arrive": "nameplate" };
+/** `nameplate-arrive` is Today's masthead (Pack 1): the Arrive letters once per 12 s, still under reduced motion. */
 /** The placeholder sweep's period. */
 export const GLISTEN_MS = 1600;
 
