@@ -62,7 +62,9 @@ async function weekCounts(db: Db, startIso: string, endIso: string): Promise<{ c
 }
 /** The sheet frozen with the week's checked text (newest), or null: an issue without one is computed as of its week. */
 export async function frozenSheet(db: Db, week: string): Promise<Frozen | null> {
-  const r = await db.from("digest_sheets").select("sheet").eq("week", week).order("id", { ascending: false }).limit(1);
+  void db; // frozen sheets are service-role only (1 Dec security fix)
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const r = await supabaseAdmin.from("digest_sheets").select("sheet").eq("week", week).order("id", { ascending: false }).limit(1);
   if (r.error) throw r.error;
   const f = r.data?.[0]?.sheet;
   return isFrozen(f) ? f : null;

@@ -87,8 +87,10 @@ export async function checksOnce<E extends Ev>(events: E[], io: OnceIO<E>, now: 
 }
 async function judgedTimes(db: Db, ids: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>();
+  void db; // judged times are service-role only (1 Dec security fix)
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await db.from("change_judged").select("event_id,judged_at").in("event_id", ids.slice(i, i + 200));
+    const { data, error } = await supabaseAdmin.from("change_judged").select("event_id,judged_at").in("event_id", ids.slice(i, i + 200));
     if (error) throw error;
     for (const r of (data ?? []) as { event_id: number; judged_at: string }[]) out.set(r.event_id, r.judged_at);
   }
