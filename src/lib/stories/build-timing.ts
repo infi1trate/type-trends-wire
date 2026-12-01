@@ -52,3 +52,8 @@ export const bestRoomMs = (limitMs: number) => Math.max(0, limitMs - JOB_KEEPS_M
 export const cappedNeedMs = (needMs: number, limitMs: number) => Math.min(needMs, bestRoomMs(limitMs));
 /** A full build is started only when the room left covers what it needs. */
 export const roomFor = (leftMs: number, needMs: number) => leftMs >= needMs;
+
+/** 1 Dec · the host's clock stands still while code runs and catches up at the next read or timer. A step that only computes therefore
+ *  read 0 ms and its time landed on whichever read came next (the "3 to 7 s" numbering and sheets reads that took under 0.1 s in the
+ *  database). A zero timer at the end of such a step lets the clock catch up so the step shows its own time. Timed builds only. */
+export const tick = (t: BuildTiming | undefined): Promise<void> => t ? new Promise<void>(r => setTimeout(r, 0)) : Promise.resolve();

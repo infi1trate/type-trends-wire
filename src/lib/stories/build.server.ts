@@ -25,7 +25,7 @@ import { triedWriter, writeStories, writerIO, WRITER_CALL_MIN_MS, type WriterIO,
 import { AI_MODELS } from "../ai-models";
 import type { Ctx } from "./candidates";
 import { carouselEventIds, isShowcaseSector } from "../carousel";
-import { buildNeedMs, cappedNeedMs, JOB_KEEPS_MS, newTiming, roomFor, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
+import { buildNeedMs, cappedNeedMs, JOB_KEEPS_MS, newTiming, roomFor, tick, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
 import { AFTER_PARTS, afterPlan, afterSettled, dropsPrint, numbersDue, writerRoom, type AfterMark, type AfterPart } from "./after-store";
 import { desktopOf, pagesSideBySide } from "./load-plan";
 import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/review";
@@ -141,7 +141,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const fresh = deps.calls ? await timed(T, "calls", () => deps.calls!(loaded.events.filter(e => siteKind(e.domain, kinds.get(e.domain)) === "standard"), start + budget / 3, rotating).catch(() => ({}))) : {};
   const input: BuildInput = { ...loaded, calls: { ...(loaded.calls ?? {}), ...fresh } };
   const existing = await timed(T, "existing", () => deps.existing(new Date(Date.parse(input.now) - (days + 30) * 864e5).toISOString()));
-  const { candidates, ctx, newsDropped, newsKept, newsDrops, reversed, reversedIdentity, follows, moreRead, notNew, notSteady } = await timed(T, "candidates", () => allCandidates(input));
+  const { candidates, ctx, newsDropped, newsKept, newsDrops, reversed, reversedIdentity, follows, moreRead, notNew, notSteady } = await timed(T, "candidates", async () => { const c = allCandidates(input); await tick(T); return c; });
   const allShare = (k: string) => ctx.row(ctx.cur, canonical(k))?.current_share ?? null;
   const tracked = new Set(input.sites.map(s => s.domain));
   // One brand, one story: a later change to a brand with a published story in the window becomes a correction to that story.
@@ -152,6 +152,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   folds.push(...followFolds(follows ?? [], shown, folds, input.now));
   const plan = planStories(candidates, existing, { tierOf: k => ctx.tiers.get(canonical(k)) ?? null, rankOf: d => ctx.rank.get(d) ?? null, tracked: d => tracked.has(d), covered: ctx.covered, shareOf: allShare }, { told });
   // AI lines: the top published new stories, then stored ones still without a line, inside the per-build and per-day caps, only while time remains.
+  await tick(T);
   if (T) T.ms.plan = clock() - planStart;
   const lines = new Map<string, { line: string; model: string; at: string }>(), later: LineRow[] = [];
   let timedOut = false;

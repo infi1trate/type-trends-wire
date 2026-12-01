@@ -62,6 +62,12 @@ describe("runBuild after-store parts", () => {
     await runBuild(marked as never, { now: () => Date.parse(goldenInput().now) });
     expect(seen).toEqual(["marked", "plain"]);
   });
+  it("tick: a timed build waits one zero timer after a computing step (the host's clock catches up); an untimed one does not wait", async () => {
+    const { tick, newTiming } = await import("./build-timing");
+    let fired = false; setTimeout(() => { fired = true; }, 0);
+    await tick(undefined); expect(fired).toBe(false);
+    await tick(newTiming()); expect(fired).toBe(true);
+  });
   it("a settled build that stores nothing calls none of them, and the plan is the same", async () => {
     const { runBuild } = await import("./build.server");
     const a = counted(), b = counted(), t = () => Date.parse(goldenInput().now);
