@@ -20,7 +20,7 @@ export function afterSettled(last: AfterMark | null, cur: BuildPrint | null, pit
   return Number.isFinite(age) && age >= 0 && age < AFTER_SETTLED_MS;
 }
 
-export type AfterFacts = { settled: boolean; inserted: number; laterLines: number; reversed: number; folds: number; checksRecorded: number; wireDrops: string | null; lastWireDrops: string | null };
+export type AfterFacts = { settled: boolean; inserted: number; laterLines: number; reversed: number; folds: number; checksRecorded: number; wireDrops: string | null; lastWireDrops: string | null; /** Newest pitch id before the build (0 = no pitch exists: nothing to answer); absent = unknown. */ pitch?: number | null };
 /** Which parts run. Unsettled: every part runs exactly as before. Settled: a part runs only when this build gave it work. */
 export function afterPlan(f: AfterFacts): Record<AfterPart, boolean> {
   const all = !f.settled || f.inserted > 0;
@@ -31,7 +31,8 @@ export function afterPlan(f: AfterFacts): Record<AfterPart, boolean> {
     retire: f.reversed > 0 && (all || f.checksRecorded > 0),
     folds: f.folds > 0,
     reread: all || f.checksRecorded > 0,
-    pitches: all || f.wireDrops !== f.lastWireDrops,
+    // 1 Dec · with no pitch stored there is nothing to answer, whatever the refusals did (the 3.8–7 s was the empty read waiting).
+    pitches: f.pitch !== 0 && (all || f.wireDrops !== f.lastWireDrops),
   };
 }
 /** A short fingerprint of the build's news refusals (the only wire-driven input pitches read beyond the stored stories). */
@@ -46,3 +47,8 @@ export function afterMarkOf(detail: unknown): AfterMark | null {
   const p = a["print"] as Record<string, unknown>, num = (v: unknown) => (typeof v === "number" ? v : null);
   return { at: a["at"], print: { events: num(p["events"]), wire: num(p["wire"]), runs: num(p["runs"]), stories: typeof p["stories"] === "string" ? p["stories"] : null, edits: num(p["edits"]) }, pitch: num(a["pitch"]), wire_drops: typeof a["wire_drops"] === "string" ? a["wire_drops"] : null };
 }
+/** 1 Dec · numbers need the full numbering only when a story may lack one: a published story without a number (one indexed read), a
+ *  story stored by this build, or edits moved since the last full build (an edit can publish a held story). */
+export const numbersDue = (f: { unnumbered: boolean; inserted: number; editsMoved: boolean }) => f.unnumbered || f.inserted > 0 || f.editsMoved;
+/** 1 Dec · the build's writer step starts only with the writer's minimum call room left (else it loads nothing). */
+export const writerRoom = (deadline: number, now: number, minMs: number) => deadline - now >= minMs;

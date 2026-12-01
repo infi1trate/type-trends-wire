@@ -21,12 +21,12 @@ import { basis as basisOf, label, storySectorName as sectorName } from "../label
 import { seededNames } from "../brand-names";
 import { sheetNumbers } from "./sheet";
 import { writerFacts, type FactSource, type FactStory, type ShareBase } from "./writer-facts";
-import { triedWriter, writeStories, writerIO, type WriterIO, type WriteResult } from "./writer.server";
+import { triedWriter, writeStories, writerIO, WRITER_CALL_MIN_MS, type WriterIO, type WriteResult } from "./writer.server";
 import { AI_MODELS } from "../ai-models";
 import type { Ctx } from "./candidates";
 import { carouselEventIds, isShowcaseSector } from "../carousel";
 import { buildNeedMs, cappedNeedMs, JOB_KEEPS_MS, newTiming, roomFor, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
-import { AFTER_PARTS, afterPlan, afterSettled, dropsPrint, type AfterMark, type AfterPart } from "./after-store";
+import { AFTER_PARTS, afterPlan, afterSettled, dropsPrint, numbersDue, writerRoom, type AfterMark, type AfterPart } from "./after-store";
 import { desktopOf, pagesSideBySide } from "./load-plan";
 import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/review";
 
@@ -58,6 +58,8 @@ export type BuildDeps = {
   lineless?: (limit: number) => Promise<WhyInput[]>; insertLines?: (rows: LineRow[]) => Promise<number>;
   /** Give newly published stories their permanent numbers (story_numbers); returns how many were numbered. */
   assignNumbers?: () => Promise<number>;
+  /** 1 Dec · is a stored-published story without a number (one indexed read); absent = always number. */
+  unnumbered?: () => Promise<boolean>;
   /** E2b · the writer: its I/O, and the stories to write now (fresh ones first, then published in the last seven days without a version
    *  newer than their last correction). */
   writer?: WriterIO | null; toWrite?: (freshIds: string[], limit: number) => Promise<FactStory[]>;
@@ -92,7 +94,7 @@ export type BuildDeps = {
 export type BuildOptions = { dev?: boolean; days?: number; allRuns?: boolean; budgetMs?: number; aiPerBuild?: number; realRunIds?: number[]; now?: () => number;
   /** U4 · the desk asking now: a run that writes nothing, whose pitch answers say "would run" instead of "ran". */ pitchDry?: boolean;
   /** When the writer must stop starting calls (absolute ms); default the build's own budget. */ writeDeadline?: number;
-  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; /** after-store.ts · the build is settled (inputs unchanged since parts last all ran ok). */ after?: { settled: boolean; lastWireDrops: string | null }; writerPerBuild?: number; writeLimit?: number };
+  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; /** after-store.ts · the build is settled (inputs unchanged since parts last all ran ok). */ after?: { pitch?: number | null; editsMoved?: boolean; settled: boolean; lastWireDrops: string | null }; writerPerBuild?: number; writeLimit?: number };
 export type BuildResult = { ok: true; /** after-store.ts · every part that ran succeeded; which ran; the news-refusal print pitches read. */ after_ok?: boolean; after_ran?: string[]; wire_drops?: string; /** P2 · stage changes and crossovers recorded as "more homepages read, not a change" (never built). */ more_read?: string[]; desks?: ReviewSummary; sheets?: number; checks_recorded?: number; retired_reread?: number; pitched?: number; skipped?: "dev" | "held"; kept_crops?: number; retired_reversed?: number; folded?: number; considered: number; inserted: number; published: number; held: number; why_lines: number; timed_out: boolean; news_kept: number; news_dropped: number; news_drops?: import("./candidates").NewsDrops; numbered?: number; plan?: Planned[]; texts?: Pick<WriteResult, "written" | "checked" | "calls" | "skipped"> & { rows?: WriteResult["rows"] } };
 
 /** N2 · a story the engine would run is stored held, awaiting review: standards, then the editor in chief, release it through the door.
@@ -176,13 +178,13 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const afterStart = clock();
   // After-store parts (after-store.ts): on a settled build that stored nothing, a part with no work is skipped; otherwise each runs as before.
   const wireDrops = dropsPrint(newsDrops ?? null);
-  const run = afterPlan({ settled: !!o.after?.settled, inserted, laterLines: later.length, reversed: reversed.length, folds: folds.length, checksRecorded, wireDrops, lastWireDrops: o.after?.lastWireDrops ?? null });
+  const run = afterPlan({ settled: !!o.after?.settled, inserted, laterLines: later.length, reversed: reversed.length, folds: folds.length, checksRecorded, wireDrops, lastWireDrops: o.after?.lastWireDrops ?? null, ...(o.after?.pitch !== undefined ? { pitch: o.after.pitch } : {}) });
   let afterOk = true;
   const part = <V>(name: AfterPart, on: boolean, work: () => Promise<V>, none: V, quiet = true): Promise<V> => on ? timed(T, `after_${name}` as BuildPhase, () => quiet ? work().catch(() => { afterOk = false; return none; }) : work()) : Promise.resolve(none);
   // The lines' insert was never caught (a failure fails the build), as before.
   const linesLater = await part("lines", run.lines && !!deps.insertLines, () => deps.insertLines!(later), 0, false);
   // Numbers come after the insert so a story is numbered once it is published; a failure here never fails the build (the next build retries).
-  const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, () => deps.assignNumbers!(), 0);
+  const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, async () => !deps.unnumbered || numbersDue({ unnumbered: await deps.unnumbered(), inserted, editsMoved: o.after?.editsMoved ?? true }) ? deps.assignNumbers!() : 0, 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
   const kept = await part("kept_crops", run.kept_crops && !!deps.keepCrops, () => deps.keepCrops!(), 0);
   // A change back retires the story that already ran on the change it reverses (append-only kill edits; never fails the build).
@@ -209,7 +211,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   // The writer comes last: every story above is already stored with its template text, so nothing waits on it and a failure changes nothing.
   let texts: BuildResult["texts"];
   const writerIo = deps.writer, toWrite = deps.toWrite;
-  if (writerIo && toWrite) await timed(T, "writer", async () => {
+  if (writerIo && toWrite && writerRoom(o.writeDeadline ?? start + budget, clock(), WRITER_CALL_MIN_MS)) await timed(T, "writer", async () => {
     try {
       const fresh = plan.filter(p => p.status === "published" && p.type !== "launch").sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).map(p => p.id);
       const stories = await toWrite(fresh, o.writeLimit ?? 12);
@@ -449,6 +451,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
       return (st.data ?? []).filter(r => !done.has(r.id)).slice(0, limit).map(r => ({ id: r.id, type: r.type as Planned["type"], headline: r.headline, deck: r.deck, facts: (Array.isArray(r.facts) ? r.facts : []) as unknown as Planned["facts"], signalKeys: r.signal_keys, domains: r.domains }));
     },
     assignNumbers: () => assignStoryNumbers(admin, { sinceDays: NUMBER_LOOKBACK_DAYS }),
+    unnumbered: () => unnumberedPublished(admin, NUMBER_LOOKBACK_DAYS),
     retireReversed: (ids, identity) => retireReversedStories(admin, ids, identity),
     retireRereads: async shown => (await (await import("./reread-retire.server")).retireRereadStories(admin, shown)).retired.length,
     bases: shareBases,
@@ -533,6 +536,14 @@ export async function storiesToWrite(admin: Admin, fresh: string[], limit: numbe
       ...(() => { const l = (tries.get(s.id) ?? []).filter(x => x.checked).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]; return (requested.has(s.id) || demoted.has(s.id)) && l ? { previous: { headline: l.headline, deck: l.deck, body: l.body ?? [], how_we_know: l.how_we_know } } : {}; })() }));
 }
 
+/** 1 Dec · one indexed read: is there a stored-published, never-killed, non-launch story in the lookback with no number (killed and launch
+ *  stories never take one; an edit since the last full build runs the full numbering anyway)? Fails open (true) so numbering runs. */
+export async function unnumberedPublished(admin: Admin, days: number): Promise<boolean> {
+  const since = new Date(Date.now() - days * 864e5).toISOString();
+  const r = await admin.from("stories").select("id,story_numbers!left(story_id),story_edits!left(action)").eq("status", "published").neq("type", "launch").gte("created_at", since)
+    .eq("story_edits.action", "kill").is("story_numbers", null).is("story_edits", null).limit(1);
+  return r.error ? true : (r.data ?? []).length > 0;
+}
 /** Builds number stories first published in this many days (older ones were numbered by earlier builds or the backfill). */
 export const NUMBER_LOOKBACK_DAYS = 45;
 /**
@@ -633,7 +644,7 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
     // after-store.ts · settled when nothing the after-store parts work from moved since they last all ran ok (newest pitch id: one indexed read).
     const pitchId = await qdb.from("pitches").select("id").order("id", { ascending: false }).limit(1).then(x => (x.error ? null : (x.data?.[0] as { id: number } | undefined)?.id ?? 0), () => null);
     const settled = afterSettled(last?.after ?? null, print, pitchId, Date.now());
-    const after = { settled, lastWireDrops: last?.after?.wire_drops ?? null };
+    const after = { settled, lastWireDrops: last?.after?.wire_drops ?? null, pitch: pitchId, editsMoved: !last?.after || !print || last.after.print.edits !== print.edits };
     const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing, after }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
     const ms = timingDetail(timing, tb, Date.now());
     if (r) console.info("story build", job, { inserted: r.inserted, published: r.published, held: r.held, texts: r.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null });

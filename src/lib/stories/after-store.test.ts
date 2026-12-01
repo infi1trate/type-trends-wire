@@ -1,6 +1,6 @@
 // Story build · after-store parts: a settled build that stored nothing skips each part; a build with work runs each part as before.
 import { describe, expect, it } from "vitest";
-import { AFTER_PARTS, AFTER_SETTLED_MS, afterMarkOf, afterPlan, afterSettled, type AfterMark } from "./after-store";
+import { AFTER_PARTS, AFTER_SETTLED_MS, afterMarkOf, afterPlan, afterSettled, type AfterMark, numbersDue, writerRoom } from "./after-store";
 import { goldenInput } from "./golden/run";
 import { historyRowsSliced, sliceBounds } from "../history.server";
 
@@ -73,5 +73,28 @@ describe("history in slices", () => {
     const db = { from: () => { let lo = "", hi = "\uffff"; const q = { select: () => q, eq: () => q, or: () => q, gte: (_: string, v: string) => (lo = v, q), lt: (_: string, v: string) => (hi = v, q), order: () => q,
       limit: async () => ({ data: rows.filter(r => r.domain >= lo && r.domain < hi), error: null }) }; return q; } };
     expect(await historyRowsSliced(db as never, "domain,quarter", {}, ["g", "p"])).toEqual(rows);
+  });
+});
+
+describe("1 Dec · cheaper after-store", () => {
+  const base = { settled: false, inserted: 0, laterLines: 0, reversed: 0, folds: 0, checksRecorded: 0, wireDrops: "a", lastWireDrops: "a" };
+  it("no stored pitch → pitches do no work, even when refusals changed or the build is unsettled", () => {
+    expect(afterPlan({ ...base, wireDrops: "b", pitch: 0 }).pitches).toBe(false);
+    expect(afterPlan({ ...base, pitch: 0 }).pitches).toBe(false);
+  });
+  it("a new or changed refusal with pitches stored → pitches answered as today; none → no work when settled", () => {
+    expect(afterPlan({ ...base, settled: true, wireDrops: "b", pitch: 7 }).pitches).toBe(true);
+    expect(afterPlan({ ...base, settled: true, pitch: 7 }).pitches).toBe(false);
+    expect(afterPlan({ ...base, wireDrops: "b" }).pitches).toBe(true);
+  });
+  it("numbering runs only when a story may lack a number", () => {
+    expect(numbersDue({ unnumbered: false, inserted: 0, editsMoved: false })).toBe(false);
+    expect(numbersDue({ unnumbered: true, inserted: 0, editsMoved: false })).toBe(true);
+    expect(numbersDue({ unnumbered: false, inserted: 1, editsMoved: false })).toBe(true);
+    expect(numbersDue({ unnumbered: false, inserted: 0, editsMoved: true })).toBe(true);
+  });
+  it("the build's writer step needs the writer's minimum room", () => {
+    expect(writerRoom(20_000, 6_000, 15_000)).toBe(false);
+    expect(writerRoom(21_000, 6_000, 15_000)).toBe(true);
   });
 });
