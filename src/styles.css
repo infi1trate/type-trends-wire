@@ -1249,7 +1249,9 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 }
 /* Direct utility-authored Read frames follow the same rule; focus and the Sticker remain strong. */
 .digest :is(.border-\[3px\],.border-2):not(.c-sticker):not(.c-raised) { border: 0; }
-.digest :is(.border-t-\[3px\],.border-b-\[3px\]) { border-top-width: var(--sys-rule-hairline); border-bottom-width: var(--sys-rule-hairline); }
+/* Each side thins only its own line (the first version set both, so a one-sided rule drew a second line across the top). */
+.digest .border-t-\[3px\] { border-top-width: var(--sys-rule-hairline); }
+.digest .border-b-\[3px\] { border-bottom-width: var(--sys-rule-hairline); }
 .digest .border-y { border-top-width: 0; border-bottom-width: var(--sys-rule-hairline); }
 .digest :is(input[type="search"],input[type="text"],input[type="url"],textarea) { border: 0; border-bottom: var(--sys-rule-hairline) solid var(--sys-color-rule); }
 .digest :focus-visible { outline: var(--sys-rule-strong) solid var(--sys-color-ink); outline-offset: var(--tk-focus-offset); }
@@ -1421,11 +1423,6 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 
 /* ===== After the pass went live (1 Dec): composition faults seen on the live page at 1440 and 390. ===== */
 @layer components {
-  /* Pack 1's shorthand gave every one-sided 3 px border a line on BOTH sides (the format row and the brands search read as boxed
-     between two rules). Each side now only thins its own line. */
-  .digest .border-b-\[3px\]:not(.border-t-\[3px\]) { border-top-width: 0; }
-  .digest .border-t-\[3px\]:not(.border-b-\[3px\]) { border-bottom-width: 0; }
-  .digest .front-formats a[aria-current="true"] { border-bottom-width: var(--sys-rule-strong); border-bottom-color: var(--sys-color-highlight); }
   /* The date sits in the masthead now; the format row under the hero is the filters only. */
   .digest [data-front-dateline] > :first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* Bands butt: each band's own padding is the space between sections, so no strip of page shows between two tones. */
@@ -1455,3 +1452,5 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
   .digest :is(.collection-strip, .launch-card, .explore-tile, .study-tile, .edition-cover) { flex: 1 1 auto; min-width: 0; }
   .digest .collection-type { justify-content: flex-start; }
 }
+/* The format row's chosen filter carries the same yellow underline as the navigation (unlayered: it sits over utility classes). */
+.digest .front-formats a[aria-current="true"] { border-bottom-width: var(--sys-rule-strong); border-bottom-color: var(--sys-color-highlight); }
