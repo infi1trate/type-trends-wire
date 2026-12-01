@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, verdict, middle, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
+import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, verdict, middle, consoleLines, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
 
 test("the weekly run is named for its ISO week", () => {
   assert.equal(isoWeek(new Date("2026-11-22T10:00:00Z")), "2026-W47");
@@ -81,4 +81,12 @@ test("the instance age is sent as a measure only when it is a whole number of se
   assert.equal("instance_age_s" in measuresOf({ height_px: 1 }, { instance_age_s: 86401 }), false);
   assert.equal("instance_age_s" in measuresOf({ height_px: 1 }, { instance_age_s: 1.5 }), false);
   assert.equal("instance_age_s" in measuresOf({ height_px: 1 }), false);
+});
+
+test("console error texts for the run log: five at most, one line each, 220 characters, no query strings", () => {
+  assert.deepEqual(consoleLines(["deferred section failed read_timeout: getFrontTop took over 4000 ms"]), ["deferred section failed read_timeout: getFrontTop took over 4000 ms"]);
+  assert.deepEqual(consoleLines(["a\n  b", "", null, "Failed to load https://slug.global/brands/x.com?q=secret#frag (500)"]), ["a b", "Failed to load https://slug.global/brands/x.com (500)"]);
+  assert.equal(consoleLines(Array.from({ length: 9 }, (_, i) => `e${i}`)).length, 5);
+  assert.equal(consoleLines(["x".repeat(500)])[0].length, 220);
+  assert.deepEqual(consoleLines(undefined), []);
 });

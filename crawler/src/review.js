@@ -70,6 +70,11 @@ export function instanceAgeOf(headers) {
   const v = headers && typeof headers === "object" ? headers["x-instance-age"] : undefined, n = typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
+/** Pure: up to five console error texts for the run log, each on one line and at most 220 characters, query strings cut from any
+ *  address in them (a page address can carry a reader's search). */
+export function consoleLines(texts, most = 5) {
+  return (Array.isArray(texts) ? texts : []).map(t => String(t ?? "").replace(/\s+/g, " ").replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/g, "$1").trim().slice(0, 220)).filter(Boolean).slice(0, most);
+}
 /** Pure: the measures the door accepts, from what the browser reported (a value that was not measured is left out, never sent as zero). */
 export function measuresOf(m, extra = {}) {
   const out = {}, int = k => { if (Number.isFinite(m[k])) out[k] = Math.max(0, Math.round(m[k])); }, num = (k, dp) => { if (Number.isFinite(m[k])) out[k] = Math.round(m[k] * 10 ** dp) / 10 ** dp; };
@@ -156,9 +161,11 @@ async function shoot(browser, base, p, width) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, ignoreHTTPSErrors: process.env.REVIEW_INSECURE === "1", userAgent: BROWSER_NAME });
   await ctx.addInitScript(OBSERVE);
   const page = await ctx.newPage();
-  let consoleErrors = 0, failed = 0;
-  page.on("console", m => { if (m.type() === "error") consoleErrors++; });
-  page.on("pageerror", () => { consoleErrors++; });
+  // The first few console error texts go to the run log only (the door's measures are counts): 1 Dec, the front page came up
+  // without its stories on a fresh server four times in ten days and the count alone could not say which read had failed.
+  let consoleErrors = 0, failed = 0; const said = [];
+  page.on("console", m => { if (m.type() === "error") { consoleErrors++; said.push(m.text()); } });
+  page.on("pageerror", e => { consoleErrors++; said.push(`page error: ${e && e.message ? e.message : e}`); });
   page.on("requestfailed", () => { failed++; });
   page.on("response", r => { if (r.status() >= 400) failed++; });
   try {
@@ -181,7 +188,7 @@ async function shoot(browser, base, p, width) {
     await page.evaluate(hideLiveText).catch(() => 0);
     const m = await page.evaluate(measureDocument);
     const png = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
-    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge };
+    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge, said: consoleLines(said) };
   } finally { await ctx.close().catch(() => null); }
 }
 /** A bare load of the page that reads only its first byte (request sent to first response byte), in a fresh context. */
@@ -248,6 +255,7 @@ async function main() {
         const webp = await picture(shot.png);
         const body = { actor: s.actor, action: "review", run: s.run, kind: s.kind, page: p.page, path: p.path, width, ...(s.against && Number.isFinite(share) ? { against: s.against } : {}), measures: measuresOf(shot.m, { changed_share: share, instance_age_s: shot.instanceAge }), ...(webp ? { picture: webp.toString("base64") } : {}) };
         const line = `${p.page} ${width}: ${body.measures.height_px} px, ${body.measures.words} words, first byte ${body.measures.first_byte_ms ?? "?"} ms, largest paint ${body.measures.lcp_ms ?? "?"} ms, instance ${shot.instanceAge === null ? "age not sent" : `${shot.instanceAge} s old`}${Number.isFinite(share) ? `, ${(share * 100).toFixed(2)}% changed` : ""}`;
+        for (const t of shot.said ?? []) console.log(`  console: ${t}`);
         if (s.dry) { console.log(`${line} (dry run, not sent)`); continue; }
         const res = await fetch(`${s.base}/api/public/desk`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) }).catch(e => ({ ok: false, status: 0, text: async () => String(e?.message ?? e) }));
         const text = await res.text();
