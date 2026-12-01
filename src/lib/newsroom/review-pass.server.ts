@@ -6,22 +6,28 @@ import * as rp from "./review-pass";
 
 /** The build's part: the facts sheet it has for each story the review pass will read (waiting for review, held by a checklist item under
  *  an earlier checklist, or published and corrected lately), written only when it changed. Stops at the deadline. Returns rows written. */
-export async function storeSheets(db: Admin, r: ReviewCtx, deadline: number): Promise<number> {
+export async function storeSheets(db: Admin, r: ReviewCtx, deadline: number, mark?: (step: string, n: number) => void): Promise<number> {
+  let lapAt = Date.now(); const lap = (k: string) => { const n = Date.now(); mark?.(`${k}_ms`, n - lapAt); lapAt = n; };
   const [{ reviewIO, sheetOf }, { fnv }] = await Promise.all([import("./review.server"), import("./golden/versions")]);
   const io = reviewIO(db, r);
   const [pending, fixed, rechecks] = await Promise.all([io.pending().catch(() => []), io.checklistRechecks?.().catch(() => []) ?? [], io.rechecks().catch(() => [])]);
   const ids = [...new Set([...pending, ...fixed, ...rechecks].map(p => p.id))].slice(0, 40);
+  lap("lists"); mark?.("ids", ids.length);
   if (!ids.length) return 0;
   const { data } = await db.from("review_sheets").select("story_id,hash,id").in("story_id", ids).order("id", { ascending: false }).limit(400);
   const had = new Map<string, string>(); for (const x of data ?? []) if (!had.has(x.story_id)) had.set(x.story_id, x.hash);
+  lap("had");
   const rows: { story_id: string; hash: string; sheet: never }[] = [];
+  let built = 0;
   for (const id of ids) {
     if (Date.now() > deadline) break;
+    built++;
     const sheet = await sheetOf(id, r).catch(() => null);
     if (!sheet) continue;
     const hash = fnv(JSON.stringify(sheet));
     if (had.get(id) !== hash) rows.push({ story_id: id, hash, sheet: sheet as never });
   }
+  lap("build"); mark?.("built", built); mark?.("changed", rows.length);
   if (!rows.length) return 0;
   const { error } = await db.from("review_sheets").insert(rows);
   if (error) { console.error("review sheets insert failed", error.code); return 0; }

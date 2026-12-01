@@ -52,6 +52,16 @@ describe("runBuild after-store parts", () => {
     expect(calls).toEqual(["numbers", "kept_crops", "reread", "pitches"]);
     expect(r.after_ok).toBe(true);
   });
+  it("a timed build puts the numbering's reads on its counts (numbers_*_ms), and an untimed one still numbers", async () => {
+    const { runBuild } = await import("./build.server"), { newTiming } = await import("./build-timing");
+    const { deps } = counted(), timing = newTiming(), seen: string[] = [];
+    const marked = { ...deps, unnumbered: async () => true, assignNumbers: async (mark?: (k: string, ms: number) => void) => { mark?.("stories", 12); mark?.("edits", 3); seen.push(mark ? "marked" : "plain"); return 0; } };
+    await runBuild(marked as never, { now: () => Date.parse(goldenInput().now), timing });
+    expect(timing.counts).toMatchObject({ numbers_stories_ms: 12, numbers_edits_ms: 3 });
+    expect(typeof timing.counts?.["numbers_unnumbered_ms"]).toBe("number");
+    await runBuild(marked as never, { now: () => Date.parse(goldenInput().now) });
+    expect(seen).toEqual(["marked", "plain"]);
+  });
   it("a settled build that stores nothing calls none of them, and the plan is the same", async () => {
     const { runBuild } = await import("./build.server");
     const a = counted(), b = counted(), t = () => Date.parse(goldenInput().now);

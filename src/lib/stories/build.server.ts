@@ -57,7 +57,7 @@ export type BuildDeps = {
   /** Stored published stories without a line yet, best first (lines left over after new stories go to these). */
   lineless?: (limit: number) => Promise<WhyInput[]>; insertLines?: (rows: LineRow[]) => Promise<number>;
   /** Give newly published stories their permanent numbers (story_numbers); returns how many were numbered. */
-  assignNumbers?: () => Promise<number>;
+  assignNumbers?: (mark?: StepMark) => Promise<number>;
   /** 1 Dec · is a stored-published story without a number (one indexed read); absent = always number. */
   unnumbered?: () => Promise<boolean>;
   /** E2b · the writer: its I/O, and the stories to write now (fresh ones first, then published in the last seven days without a version
@@ -86,7 +86,7 @@ export type BuildDeps = {
   review?: (r: { input: BuildInput; ctx: Ctx }, deadline: number) => Promise<ReviewSummary>;
   /** N4c · the review pass's facts sheets: the build stores the sheet it has for each story waiting for review (only when it changed);
    *  the reviews themselves run in their own scheduled pass. Returns how many sheets it wrote. */
-  sheets?: (r: { input: BuildInput; ctx: Ctx }, deadline: number) => Promise<number>;
+  sheets?: (r: { input: BuildInput; ctx: Ctx }, deadline: number, mark?: StepMark) => Promise<number>;
   /** N5 · store the facts sheet each new written text was written from (review_sheets), so a published story is later checked against
    *  the facts it was written with, never today's live counts. Never fails the build. */
   writtenSheets?: (rows: { story_id: string; sheet: unknown }[]) => Promise<number>;
@@ -191,7 +191,14 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   // The lines' insert was never caught (a failure fails the build), as before.
   const linesLater = await part("lines", run.lines && !!deps.insertLines, () => deps.insertLines!(later), 0, false);
   // Numbers come after the insert so a story is numbered once it is published; a failure here never fails the build (the next build retries).
-  const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, async () => !deps.unnumbered || numbersDue({ unnumbered: await deps.unnumbered(), inserted, editsMoved: o.after?.editsMoved ?? true }) ? deps.assignNumbers!() : 0, 0);
+  // 1 Dec · each read of the numbering is timed onto the finish row (numbers_*_ms): the four reads take under 0.1 s in the database but the
+  // part took 3.2 to 7.2 s on live builds, and the next step is to see which read waits.
+  const numbersMark: StepMark | undefined = T ? (k, ms) => { T.counts = { ...T.counts, [`numbers_${k}_ms`]: ms }; } : undefined;
+  const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, async () => {
+    const t0 = clock(), due = !deps.unnumbered || numbersDue({ unnumbered: await deps.unnumbered(), inserted, editsMoved: o.after?.editsMoved ?? true });
+    numbersMark?.("unnumbered", clock() - t0);
+    return due ? deps.assignNumbers!(numbersMark) : 0;
+  }, 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
   const kept = await part("kept_crops", run.kept_crops && !!deps.keepCrops, () => deps.keepCrops!(), 0);
   // A change back retires the story that already ran on the change it reverses (append-only kill edits; never fails the build).
@@ -214,7 +221,9 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   // story writer its call; since the writer has its own pass (26 Nov) that reserve only starved the sheets: at 566 brands the build
   // reaches this line later than 15 s before the deadline, so no sheet was stored ("0 sheets" on every build) and the review pass
   // read stories without one (census:sale:2026-W49, 29 Nov).
-  const sheets = deps.sheets && DESKS_ON ? await timed(T, "sheets", () => deps.sheets!({ input, ctx }, (o.writeDeadline ?? start + budget) - SHEETS_END_MS).catch(() => undefined)) : undefined;
+  // 1 Dec · the sheets step took 4 to 6 s on builds that wrote no sheet: how many sheets it rebuilt and how long each part took go on the finish row (sheets_*).
+  const sheetsMark: StepMark | undefined = T ? (k, n) => { T.counts = { ...T.counts, [`sheets_${k}`]: n }; } : undefined;
+  const sheets = deps.sheets && DESKS_ON ? await timed(T, "sheets", () => deps.sheets!({ input, ctx }, (o.writeDeadline ?? start + budget) - SHEETS_END_MS, sheetsMark).catch(() => undefined)) : undefined;
   // The writer comes last: every story above is already stored with its template text, so nothing waits on it and a failure changes nothing.
   let texts: BuildResult["texts"];
   const writerIo = deps.writer, toWrite = deps.toWrite;
@@ -463,7 +472,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
       const done = new Set((have.data ?? []).map(r => r.story_id));
       return (st.data ?? []).filter(r => !done.has(r.id)).slice(0, limit).map(r => ({ id: r.id, type: r.type as Planned["type"], headline: r.headline, deck: r.deck, facts: (Array.isArray(r.facts) ? r.facts : []) as unknown as Planned["facts"], signalKeys: r.signal_keys, domains: r.domains }));
     },
-    assignNumbers: () => assignStoryNumbers(admin, { sinceDays: NUMBER_LOOKBACK_DAYS }),
+    assignNumbers: mark => assignStoryNumbers(admin, { sinceDays: NUMBER_LOOKBACK_DAYS }, mark),
     unnumbered: () => unnumberedPublished(admin, NUMBER_LOOKBACK_DAYS),
     retireReversed: (ids, identity) => retireReversedStories(admin, ids, identity),
     retireRereads: async shown => (await (await import("./reread-retire.server")).retireRereadStories(admin, shown)).retired.length,
@@ -472,7 +481,7 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
     pitches: async view => (await import("./pitch.server")).answerPitches(admin, view, "build"),
     awaitReview: true,
     // N4c · the job tail no longer reviews: it stores the facts sheets the review pass reads (no model call).
-    ...(withAi ? { sheets: async (r: { input: BuildInput; ctx: Ctx }, deadline: number) => (await import("../newsroom/review-pass.server")).storeSheets(admin, { ...r, bases: shareBases, prior: () => priorStories(admin) }, deadline) } : {}),
+    ...(withAi ? { sheets: async (r: { input: BuildInput; ctx: Ctx }, deadline: number, mark?: StepMark) => (await import("../newsroom/review-pass.server")).storeSheets(admin, { ...r, bases: shareBases, prior: () => priorStories(admin) }, deadline, mark) } : {}),
     writtenSheets: async rows => {
       const { fnv } = await import("../newsroom/golden/versions");
       const { error } = await admin.from("review_sheets").insert(rows.map(x => ({ story_id: x.story_id, hash: fnv(JSON.stringify(x.sheet)), sheet: x.sheet as never })));
@@ -563,20 +572,26 @@ export const NUMBER_LOOKBACK_DAYS = 45;
  * Number every published story (editor's overlay applied) that has none yet, continuing after the highest number. Insert-only; a clash with a
  * concurrent build (unique number or story) re-reads and retries, so numbers are never reused or changed. `sinceDays: null` reads every story (backfill).
  */
-export async function assignStoryNumbers(admin: Admin, o: { sinceDays: number | null }): Promise<number> {
+export type StepMark = (step: string, ms: number) => void;
+export async function assignStoryNumbers(admin: Admin, o: { sinceDays: number | null }, mark?: StepMark): Promise<number> {
+  let lapAt = Date.now(); const lap = (k: string) => { const n = Date.now(); mark?.(k, n - lapAt); lapAt = n; };
   const { applyEdits } = await import("./edits"), { assignNumbers } = await import("./numbers");
   type Row = { id: string; status: "published" | "held"; happened_at: string; created_at: string };
   const since = o.sinceDays == null ? null : new Date(Date.now() - o.sinceDays * 864e5).toISOString();
   const stories = await pages<Row>((f, t) => { let q = admin.from("stories").select("id,type,status,happened_at,created_at"); if (since) q = q.gte("created_at", since); return q.order("id").range(f, t) as never; }, 1000);
+  lap("stories");
   if (!stories.length) return 0;
   const edits = await pages<import("./edits").EditRow>((f, t) => admin.from("story_edits").select("id,story_id,action,payload,note,at").order("id").range(f, t) as never, 1000);
+  lap("edits");
   const by = new Map<string, import("./edits").EditRow[]>(); for (const e of edits) by.set(e.story_id, [...(by.get(e.story_id) ?? []), e]);
   const published = stories.filter(s => applyEdits(s as unknown as import("./edits").StoredStory, by.get(s.id) ?? [], Date.now()).state === "published");
   for (let attempt = 0; attempt < 3; attempt++) {
     const have = await pages<{ story_id: string; number: number }>((f, t) => admin.from("story_numbers").select("story_id,number").order("number").range(f, t) as never, 1000);
+    lap("have");
     const rows = assignNumbers(published, have);
     if (!rows.length) return 0;
     const { error } = await admin.from("story_numbers").insert(rows);
+    lap("insert");
     if (!error) return rows.length;
     if (error.code !== "23505") throw new Error("story_numbers_insert_failed");
   }
