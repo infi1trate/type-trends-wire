@@ -10,7 +10,7 @@ const GROUPS: [GlossaryKind, string][] = [["stage", "STAGES"], ["dimension", "DI
 export const KEYS: [string, string][] = [["F1–F7", "Sections: " + SECTIONS.map(s => `${s.key} ${s.label}`).join(" · ") + " (also 1–6)"], ...KEY_MAP.filter(k => k.alias).map(k => [k.key, `${k.label} (old key)`] as [string, string]), ...KEY_MAP.filter(k => !k.alias && "action" in k.target).map(k => [k.key, k.label] as [string, string]), ["ENTER", "Open the focused row"]];
 
 /** Searchable glossary: side panel on desktop, full-screen sheet on mobile. Entries deep-link as #g-<id>. */
-export function Glossary({ onClose, onTour, focus }: { onClose: () => void; onTour: () => void; focus?: string | null }) {
+export function Glossary({ onClose, focus }: { onClose: () => void; focus?: string | null }) {
   const [q, setQ] = useState(""), input = useRef<HTMLInputElement>(null);
   const hits = useMemo(() => searchGlossary(q), [q]);
   useEffect(() => {
@@ -26,7 +26,6 @@ export function Glossary({ onClose, onTour, focus }: { onClose: () => void; onTo
       <div className="flex shrink-0 flex-col gap-2 border-b border-rule p-3">
         <QueryBar ref={input} label="Search the glossary" placeholder="SEARCH TERMS" value={q} onChange={e => setQ(e.target.value)} />
         <div className="flex flex-wrap gap-x-4">
-          <button type="button" onClick={onTour} className="label self-start text-ink underline underline-offset-2 max-md:min-h-11">REPLAY THE TOUR →</button>
           <Link to="/what-we-show" className="label inline-flex items-center self-start text-ink underline underline-offset-2 max-md:min-h-11">WHAT WE SHOW AND WHY →</Link>
         </div>
       </div>

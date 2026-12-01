@@ -1004,7 +1004,7 @@ html[data-mode="dark"]:active-view-transition-type(cut)::view-transition-new(roo
   @page { size: auto; margin: 16mm 14mm 20mm; }
   html, body { background: var(--tk-print-paper) !important; }
   .digest { background: var(--tk-print-paper) !important; color: var(--tk-print-ink) !important; }
-  .digest :is(.shell-top, [data-shell-row], .ed-nav, .ticker, .front-ticker, [data-ticker], [data-front-ticker], [data-tour], [role="search"], .c-sticker, video, button, select, input, textarea, form, .no-print) { display: none !important; }
+  .digest :is(.shell-top, [data-shell-row], .ed-nav, .ticker, .front-ticker, [data-ticker], [data-front-ticker], [role="search"], .c-sticker, video, button, select, input, textarea, form, .no-print) { display: none !important; }
   .digest .c-raised { display: none !important; }
   .digest .print-only { display: block !important; }
   .digest .print-mark { margin: 0 0 6mm; }

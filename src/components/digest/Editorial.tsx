@@ -18,7 +18,7 @@ export const pr = (href: string) => ({ "data-print": href.startsWith("http") || 
 /** Digest, explainer and ledger pages sit inside the shared Read shell; Digest pages keep their own Archive / RSS sub-nav. */
 type EditionId = "morning" | "digest" | "sectors";
 /** Digest-section pages: the editions sub-nav (Morning Line · Digest · Sector reports) plus the current edition's archive and feed. */
-export function DigestShell({ children, label, section = "digest", lens = false, note = null, tour = false, edition = "digest", fixedSector, dateline, segmented }: { children: ReactNode; label: string; section?: SectionId; lens?: boolean; note?: string | null; tour?: boolean; edition?: EditionId | null; fixedSector?: { value: string; onChange: (s: string) => void }; dateline?: ReactNode; segmented?: boolean | undefined }) {
+export function DigestShell({ children, label, section = "digest", lens = false, note = null, edition = "digest", fixedSector, dateline, segmented }: { children: ReactNode; label: string; section?: SectionId; lens?: boolean; note?: string | null; edition?: EditionId | null; fixedSector?: { value: string; onChange: (s: string) => void }; dateline?: ReactNode; segmented?: boolean | undefined }) {
   const cur = (id: EditionId) => (edition === id ? { "aria-current": "page" as const, className: "ed-tap py-2 font-semibold no-underline" } : { className: "ed-tap py-2 no-underline" });
   const sub = section === "digest" ? <nav aria-label="Editions" className="ed-nav no-print mt-2 border-y border-ed-ink">
     <div className="ed-wrap"><ScrollRow className="ed-navtext gap-x-4 md:justify-between">
@@ -35,7 +35,7 @@ export function DigestShell({ children, label, section = "digest", lens = false,
       </span>
     </ScrollRow></div>
   </nav> : undefined;
-  return <ReadShell label={label} section={section} lens={lens} note={note} sub={sub} tour={tour} fixedSector={fixedSector} dateline={dateline} segmented={segmented}>{children}</ReadShell>;
+  return <ReadShell label={label} section={section} lens={lens} note={note} sub={sub} fixedSector={fixedSector} dateline={dateline} segmented={segmented}>{children}</ReadShell>;
 }
 
 export function StageWord({ stage }: { stage: StageName | null }) {
@@ -67,7 +67,7 @@ export function SiteCard({ domain, name, sector, lines, thumb, sizes = "(min-wid
     </div>}
     <h3 className="ed-small font-medium flex items-center gap-2"><BrandMark icon={null} name={name ?? domain} size={32} />{name ?? domain}</h3>
     {thumb && <p className="ed-caption">{lines.join(" · ")}</p>}
-    <p className="ed-data flex flex-wrap gap-x-3"><Link to="/brands/$domain" params={{ domain }} className="ed-tap" data-tour="r-brand" {...pr(`/brands/${domain}`)}>Brand page →</Link><a href={`https://${domain}`} target="_blank" rel="noopener" className="ed-tap" {...pr(`https://${domain}`)}>Live site ↗</a></p>
+    <p className="ed-data flex flex-wrap gap-x-3"><Link to="/brands/$domain" params={{ domain }} className="ed-tap no-print" {...pr(`/brands/${domain}`)}>Brand page →</Link><a href={`https://${domain}`} target="_blank" rel="noopener" className="ed-tap" {...pr(`https://${domain}`)}>Live site ↗</a></p>
   </article>;
 }
 

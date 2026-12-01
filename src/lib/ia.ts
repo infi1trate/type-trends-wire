@@ -437,11 +437,9 @@ export const SURFACES: Record<string, Surface> = {
   "overlay:methodology": S("tools", "both", "shown", "Methodology (#m-…), in both modes."),
   "overlay:mcp": S("tools", "terminal", "shown", "MCP guide; linked from Tools."),
   "overlay:health": S("tools", "terminal", "quiet", "Health line in the terminal footer; details on /status. Never in the Read shell."),
-  "overlay:tour": S("live", "both", "shown", "First-visit tour, once per mode per device."),
   // Console command families
   "cmd:today": S("live", "terminal", "shown", "Open Live · Today."),
   "cmd:signals": S("signals", "terminal", "shown", "Open Signals · All signals (also ticker)."),
-  "cmd:tour": S("live", "terminal", "shown", "Restart the tour."),
   "cmd:glossary": S("tools", "terminal", "shown", "Open the glossary."),
   "cmd:digest": S("digest", "terminal", "shown", "Open the Digest."),
   "cmd:morning": S("digest", "terminal", "shown", "Today's Morning Line inline (morning <YYYY-MM-DD> for another day)."),

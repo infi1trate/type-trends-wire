@@ -6,7 +6,6 @@ import { tapeSentence } from "../tape-sentence";
 import { VOICE_SET, voiceScore, voiceSetFailures } from "../newsroom/golden/voice-set";
 import { bannedFailures, unquoted } from "./writer";
 import { FRONT_TAPE_TITLE } from "../front/tape-block";
-import { READ_TOUR_STEPS, TOUR_STEPS } from "../tour";
 import { STICKER_WORD } from "../pop/rules";
 
 const v = (body: string[], headline = "Coinbase's homepage is now for agents", deck = "The line changed.") => voiceFailures({ headline, deck, body }, { kind: "story", brands: ["Coinbase", "Netlify"], unquote: unquoted, requireShape: true });
@@ -83,8 +82,7 @@ describe("V3 · no “the tape” in what readers see", () => {
     const front = readFileSync("src/components/read/FrontView.tsx", "utf8");
     expect(front).toMatch(/All changes/); expect(front).not.toMatch(/The whole tape|>The tape</);
   });
-  it("the tour, the sticker and the MCP descriptions", () => {
-    expect(JSON.stringify([...TOUR_STEPS, ...READ_TOUR_STEPS])).not.toMatch(/\bthe tape\b/i);
+  it("the sticker and the MCP descriptions", () => {
     expect(STICKER_WORD.moved).toBe("Changed");
     const mcp = ["src/lib/mcp/tools/library-events.ts"].map(f => readFileSync(f, "utf8")).join("\n");
     expect(mcp.match(/description:\s*"[^"]*"/g)?.join(" ") ?? "").not.toMatch(/\bthe tape\b/i);

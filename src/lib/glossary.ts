@@ -1,5 +1,5 @@
 /**
- * One source for every (i) card, the glossary panel and the tour copy. Pure.
+ * One source for every (i) card and the glossary panel. Pure.
  * Entry ids are referenced from the UI as `g="<id>"`; glossary.test.ts checks every id used exists here.
  */
 import { DIMENSIONS, STAGES, type Dimension, type StageName } from "./labels";

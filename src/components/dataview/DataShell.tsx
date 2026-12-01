@@ -6,8 +6,6 @@ import { useRouter } from "@tanstack/react-router";
 import { MobileKeys, Ticker, TopBar } from "@/components/terminal/Chrome";
 import { Glossary } from "@/components/terminal/Glossary";
 import { TasteConsole, type LocalCommand } from "@/components/terminal/TasteConsole";
-import { Tour } from "@/components/terminal/Tour";
-import { modeTour } from "@/lib/tour";
 import { MODE_NAME, OBJECT_NAME, OBJECT_SECTION, VIEW_NAME, keyView, resolveKey, sectionById, stepTab, terminalHref, type ObjectRef, type ViewId } from "@/lib/ia";
 import { lensOfSearch, useLocationParts, useModeToggle } from "@/components/read/lens";
 
@@ -16,13 +14,12 @@ export type DataShellProps = { object: ObjectRef; name: ReactNode; number?: numb
 export function DataShell({ object, name, number, kicker, children }: DataShellProps) {
   const router = useRouter(), loc = useLocationParts(), mode = useModeToggle();
   const section = sectionById(OBJECT_SECTION[object.type]), home: ViewId = section.terminal, sector = lensOfSearch(loc.search);
-  const [overlay, setOverlay] = useState<null | "glossary" | "console">(null), [tour, setTour] = useState(false);
+  const [overlay, setOverlay] = useState<null | "glossary" | "console">(null);
   const go = useCallback((v: ViewId) => { void router.navigate({ href: terminalHref(v, { sector }) }); }, [router, sector]);
   const onLocal = useCallback((c: LocalCommand) => {
     setOverlay(null);
     if (c === "read") { mode.go(); return; }
     if (c === "today") go("today"); else if (c === "signals") go("overview"); else if (c === "digest") go("digest"); else if (c === "watch") go("watch"); else if (c === "glossary") setOverlay("glossary");
-    else if (c === "tour") { modeTour("terminal").reset(); setTour(true); }
     else if (typeof c === "object" && c.kind === "watch-open") void router.navigate({ href: `/watch/${encodeURIComponent(c.id)}` });
     else if (typeof c === "object" && c.kind === "audit") void router.navigate({ href: `/audit/new?sites=${encodeURIComponent(c.sites.join(","))}` });
   }, [go, mode, router]);
@@ -62,7 +59,7 @@ export function DataShell({ object, name, number, kicker, children }: DataShellP
       <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
         <span role="group" aria-label="Mode" className="label inline-flex border border-rule">
           <a href={mode.href} onClick={read} className="inline-flex min-h-[44px] items-center px-2 text-g500 hover:text-ink md:min-h-8" title="Switch to the Read view (`)">{MODE_NAME.read.toUpperCase()}</a>
-          <span aria-current="page" className="inline-flex min-h-[44px] items-center bg-ink px-2 text-void md:min-h-8" data-tour="r-terminal">{MODE_NAME.terminal.toUpperCase()}</span>
+          <span aria-current="page" className="inline-flex min-h-[44px] items-center bg-ink px-2 text-void md:min-h-8">{MODE_NAME.terminal.toUpperCase()}</span>
         </span>
         <a href={mode.href} onClick={read} className="label inline-flex min-h-[44px] items-center text-ink underline underline-offset-2 md:min-h-8" data-read-view="">Read view</a>
       </div>
@@ -74,9 +71,8 @@ export function DataShell({ object, name, number, kicker, children }: DataShellP
       <button type="button" onClick={() => setOverlay("glossary")} className="label h-6 px-2 text-ink hover:underline">GLOSSARY</button>
     </footer>
     <MobileKeys active={home} onSelect={go} onRead={mode.go} />
-    {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} onTour={() => { setOverlay(null); modeTour("terminal").reset(); setTour(true); }} />}
+    {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} />}
     {overlay === "console" && <TasteConsole onClose={() => setOverlay(null)} onLocal={onLocal} />}
-    {tour && <Tour mode="terminal" onDone={() => setTour(false)} />}
   </div>;
 }
 

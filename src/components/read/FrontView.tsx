@@ -329,7 +329,7 @@ function TopLater({ sector, format }: { sector: string; format: string }) {
 }
 
 function FrontFrame({ sector, children }: { sector: string; children: ReactNode }) {
-  return <DigestShell label="Today" section="live" lens tour edition={null} note={sector !== "all" ? `${sectorName(sector)} stories first in each group` : null}>
+  return <DigestShell label="Today" section="live" lens edition={null} note={sector !== "all" ? `${sectorName(sector)} stories first in each group` : null}>
     {children}
     <ReadFooter terminal="/terminal" />
   </DigestShell>;
@@ -357,7 +357,7 @@ function FrontBody({ m, slots }: { m: FrontTop; slots: Slots }) {
       <div className="flex flex-col gap-y-10 lg:grid lg:grid-cols-12 lg:gap-x-10" data-front-cols="">
         <div className="contents lg:col-span-8 lg:block lg:space-y-10" data-front-left="">
         <FailGroup>
-        <section aria-labelledby="front-live" className="order-1" data-tour="r-live">
+        <section aria-labelledby="front-live" className="order-1 no-print">
           {m.format === "explore"
             ? <><h2 id="front-live" className="ed-h2">Explore</h2><Ledger className="mt-4" rows={m.explore.map(exploreRow)} label="Brand and pattern pages" /></>
             : <LiveColumn initial={m.column.items} serverNow={m.now} sector={m.sector} format={m.format} quiet={m.column.quiet} onUpdates={onUpdates} empty={empty}

@@ -6,10 +6,8 @@ import { TypeIndex } from "@/components/terminal/TypeIndex";
 import { Overview } from "@/components/terminal/Views";
 import { Wire, useWireRealtime } from "@/components/terminal/Wire";
 import { Today } from "@/components/terminal/Today";
-import { Tour } from "@/components/terminal/Tour";
 import { Glossary } from "@/components/terminal/Glossary";
 import { Methodology } from "@/components/terminal/Methodology";
-import { modeTour } from "@/lib/tour";
 import { Button } from "@/components/ui/button";
 import { McpOverlay } from "@/components/terminal/McpOverlay";
 import { CrawlScopeProvider, Toggle } from "@/components/terminal/CrawlControls";
@@ -80,7 +78,6 @@ function Terminal() {
   const [overlay, setOverlayRaw] = useState<null | "glossary" | "method" | "mcp" | "taste">(null);
   const [cmd, setCmd] = useState<string | undefined>(undefined);
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [tour, setTour] = useState(false);
   const setOverlay = useCallback((o: null | "glossary" | "method" | "mcp" | "taste") => {
     setOverlayRaw(o);
     if (o === null) { setAnchor(null); setCmd(undefined); if (/^#([mg]-|mcp$)/.test(window.location.hash)) history.replaceState(history.state, "", window.location.pathname + window.location.search); }
@@ -91,9 +88,6 @@ function Terminal() {
     const on = () => { const h = decodeURIComponent(window.location.hash.slice(1)); if (h.startsWith("m-")) { setAnchor(h); setOverlayRaw("method"); } else if (h.startsWith("g-")) { setAnchor(h); setOverlayRaw("glossary"); } else if (h === "mcp") setOverlayRaw("mcp"); };
     on(); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on);
   }, []);
-  // First visit to Live · Today in Terminal mode: the tour, once per device.
-  useEffect(() => { if (view === "today" && !window.location.hash && !search.cmd && !modeTour("terminal").done()) setTour(true); }, [view, search.cmd]);
-  const startTour = useCallback(() => { setOverlay(null); modeTour("terminal").reset(); setPanel("today"); setTour(true); }, [setOverlay, setPanel]);
   const openConsole = useCallback((c?: string) => { setCmd(c); setOverlayRaw("taste"); }, []);
   const onLocal = useCallback((c: LocalCommand) => {
     setOverlay(null);
@@ -101,8 +95,8 @@ function Terminal() {
     if (c === "read") { mode.go(); return; }
     if (c === "watch") { setPanel("watch"); return; }
     if (typeof c === "object") { if (c.kind === "watch-open") void navigate({ to: "/watch/$id", params: { id: c.id }, search: { k: undefined, range: "week" } }); else { const p = parseAuditSites(c.sites); if (p.ok) void navigate({ to: "/audit", search: { sites: p.domains.join(","), sector: undefined } }); else void navigate({ to: "/audit/new", search: { sites: c.sites.join(",") || undefined } }); } return; }
-    if (c === "today") setPanel("today"); else if (c === "signals") setPanel("overview"); else if (c === "tour") startTour(); else setOverlay("glossary");
-  }, [setOverlay, setPanel, startTour, navigate, mode]);
+    if (c === "today") setPanel("today"); else if (c === "signals") setPanel("overview"); else setOverlay("glossary");
+  }, [setOverlay, setPanel, navigate, mode]);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   useWireRealtime(useCallback((id: number) => {
     setFresh((s) => new Set(s).add(id));
@@ -147,7 +141,7 @@ function Terminal() {
         {/* A panel whose read fails shows one retry line in the panel area; the bars, tabs, ticker and footer always stay. */}
         <PartBoundary className="p-3 text-g500" key={view}>
         <Wait>
-        {view === "today" && <Wait><Today go={setPanel} onTour={startTour} onGlossary={() => setOverlay("glossary")} focus={search.story} /></Wait>}
+        {view === "today" && <Wait><Today go={setPanel} onGlossary={() => setOverlay("glossary")} focus={search.story} /></Wait>}
         {view === "wire" && <Wire freshIds={fresh} />}
         {view === "overview" && <Overview go={setPanel} freshIds={fresh} />}
         {view === "type" && <><PanelHeadlines panel="type" /><div className="shrink-0 border-b border-rule p-3"><Toggle label="TYPE" options={["GOOGLE FONTS", "IN THE WILD"]} value={typeTab} onChange={setTypeTab} /></div>{typeTab === "GOOGLE FONTS" ? <TypeIndex /> : <InTheWild />}</>}
@@ -179,7 +173,7 @@ function Terminal() {
         <div className="flex shrink-0 flex-wrap items-center">
           <HealthLine />
           {staff && <Link to="/status" className="label inline-flex h-6 items-center px-2 text-ink hover:underline max-md:h-11">STATUS</Link>}
-          <Button variant="link" data-tour="console" aria-label="Open taste console" onClick={() => openConsole()} className="label h-6 px-2 text-ink max-md:h-11">/</Button>
+          <Button variant="link" aria-label="Open taste console" onClick={() => openConsole()} className="label h-6 px-2 text-ink max-md:h-11">/</Button>
           <Button variant="link" onClick={() => setOverlay("glossary")} className="label h-6 px-2 text-ink max-md:h-11">GLOSSARY</Button>
           <Button variant="link" onClick={() => setOverlay("mcp")} className="label h-6 px-2 text-ink max-md:h-11">MCP</Button>
           <Button variant="link" onClick={() => setOverlay("method")} className="label h-6 px-2 text-ink max-md:h-11">METHODOLOGY</Button>
@@ -191,9 +185,8 @@ function Terminal() {
       <MobileKeys active={view} onSelect={setPanel} onRead={mode.go} />
       {overlay === "mcp" && <McpOverlay onClose={() => setOverlay(null)} />}
       {overlay === "taste" && <TasteConsole initialCommand={cmd ?? search.cmd} onClose={() => { setOverlay(null); if (search.cmd) void router.navigate({ href: window.location.pathname + window.location.search.replace(/([?&])cmd=[^&]*&?/, "$1").replace(/[?&]$/, ""), replace: true }); }} onLocal={onLocal} />}
-      {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} onTour={startTour} focus={anchor} />}
+      {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} focus={anchor} />}
       {overlay === "method" && <Methodology onClose={() => setOverlay(null)} focus={anchor} />}
-      {tour && <Tour mode="terminal" onDone={() => setTour(false)} />}
     </div>
   );
 }

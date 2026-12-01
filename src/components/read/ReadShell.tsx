@@ -12,10 +12,8 @@ import { LENS_SECTORS } from "@/lib/sector-lens";
 import { lensLine, type BarItem } from "@/lib/shell";
 import { sectorName } from "@/lib/labels";
 import { GATE_ENABLED } from "@/lib/gate";
-import { modeTour } from "@/lib/tour";
 import { Glossary } from "@/components/terminal/Glossary";
 import { Methodology } from "@/components/terminal/Methodology";
-import { Tour } from "@/components/terminal/Tour";
 import { useLocationParts, useModeToggle, useSectorLens } from "./lens";
 import { FreshnessLine } from "./Freshness";
 import { BRAND_NAME } from "@/lib/brand";
@@ -23,7 +21,7 @@ import { ArrivingMark } from "@/components/brand/Motion";
 
 /** `fixedSector`: the page is about one sector (a sector report); the lens shows it and changing it moves to that sector's page. */
 /** `dateline`: the front page's date and clock beside the wordmark; `segmented`: show the Read / Terminal switch as a two-part control. */
-type Props = { children: ReactNode; label: string; section?: SectionId | null; lens?: boolean; note?: string | null; sub?: ReactNode; tour?: boolean; fixedSector?: { value: string; onChange: (s: string) => void } | undefined; dateline?: ReactNode; segmented?: boolean | undefined };
+type Props = { children: ReactNode; label: string; section?: SectionId | null; lens?: boolean; note?: string | null; sub?: ReactNode; fixedSector?: { value: string; onChange: (s: string) => void } | undefined; dateline?: ReactNode; segmented?: boolean | undefined };
 
 /** One bar item (U3: the seven sections in ia.ts order; lib/ia.ts READ_BAR). Addresses are the sections' own. */
 function BarLink({ b, active, onGo }: { b: (typeof READ_BAR)[number]; active: boolean; onGo: () => void }) {
@@ -101,7 +99,7 @@ function ShellInside({ note, children }: { note?: string | null | undefined; chi
   useEffect(() => { if (note === undefined) return; outer.setNote(note); return () => outer.setNote(undefined); }, [note, outer]);
   return <>{children}</>;
 }
-function ReadShellFrame({ children, label, section, lens = false, note: ownNote = null, sub, tour = false, fixedSector, dateline }: Props) {
+function ReadShellFrame({ children, label, section, lens = false, note: ownNote = null, sub, fixedSector, dateline }: Props) {
   const [handed, setHanded] = useState<string | null | undefined>(undefined), note = ownNote ?? handed ?? null;
   const ctx = useRef({ setNote: (n: string | null | undefined) => setHanded(n) }).current;
   const loc = useLocationParts();
@@ -109,14 +107,13 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
   const barActive = section === null ? null : loc.pathname.startsWith("/data") ? "studies" : section === undefined ? readBarOf(loc.pathname) : section === "live" ? "today" : section;
   const [lensSector, setLensSector] = useSectorLens(), mode = useModeToggle(), router = useRouter();
   const sector = fixedSector?.value ?? lensSector, setSector = fixedSector?.onChange ?? setLensSector;
-  const [open, setOpen] = useState(false), [overlay, setOverlay] = useState<null | "glossary" | "method">(null), [anchor, setAnchor] = useState<string | null>(null), [touring, setTouring] = useState(false);
+  const [open, setOpen] = useState(false), [overlay, setOverlay] = useState<null | "glossary" | "method">(null), [anchor, setAnchor] = useState<string | null>(null);
   const close = useCallback(() => { setOverlay(null); setAnchor(null); if (/^#[mg]-/.test(window.location.hash)) history.replaceState(history.state, "", window.location.pathname + window.location.search); }, []);
   // "#g-<id>" opens the glossary and "#m-<section>" the methodology, in Read mode too.
   useEffect(() => {
     const on = () => { const h = decodeURIComponent(window.location.hash.slice(1)); if (h.startsWith("m-")) { setAnchor(h); setOverlay("method"); } else if (h.startsWith("g-")) { setAnchor(h); setOverlay("glossary"); } };
     on(); window.addEventListener("hashchange", on); return () => window.removeEventListener("hashchange", on);
   }, []);
-  useEffect(() => { if (tour && !window.location.hash && !modeTour("read").done()) setTouring(true); }, [tour]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -138,7 +135,6 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
     document.addEventListener("focusin", out); return () => document.removeEventListener("focusin", out);
   }, [open]);
   const onBarKey = (e: React.KeyboardEvent) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); menuRef.current?.focus(); } };
-  const startTour = useCallback(() => { close(); modeTour("read").reset(); setTouring(true); }, [close]);
   const home = <Link to="/" className="inline-flex min-h-11 shrink-0 items-center" aria-label={`${BRAND_NAME}, the front page`}><ArrivingMark height={32} /></Link>;
   const go = (e: React.MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); mode.go(); };
   const openGlossary = () => { setOpen(false); setOverlay("glossary"); };
@@ -155,8 +151,8 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
   // A page with its own Data view at the same address (?view=data) marks Terminal as current while it is shown.
   const dataView = (loc.pathname === "/signals/leading" && loc.search["view"] === "data") || isDataView(loc.pathname, loc.search);
   const modeSwitch = (cls: string) => <span role="group" aria-label="Mode" className={`shell-switch ${cls}`}>{dataView
-    ? <><a href={mode.href} onClick={go} title="Switch to the Read view (`)">Read</a><a href={`${loc.pathname}?view=data`} aria-current="page" data-tour="r-terminal">Terminal</a></>
-    : <><a href={loc.pathname} aria-current="page">Read</a><a href={mode.href} onClick={go} data-tour="r-terminal" title="Switch to Terminal mode (`)">Terminal</a></>}</span>;
+    ? <><a href={mode.href} onClick={go} title="Switch to the Read view (`)">Read</a><a href={`${loc.pathname}?view=data`} aria-current="page">Terminal</a></>
+    : <><a href={loc.pathname} aria-current="page">Read</a><a href={mode.href} onClick={go} title="Switch to Terminal mode (`)">Terminal</a></>}</span>;
   const lock = (cls: string) => GATE_ENABLED ? <form method="post" action="/lock" className={`contents`}><button type="submit" className={`inline-flex min-h-11 cursor-pointer items-center ${cls}`}>Lock</button></form> : null;
   const line = lensLine({ sector, sectorName: sectorName(sector), filtered: lens || !!fixedSector, note });
   return <>
@@ -199,11 +195,10 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
       <KeyNav />
       <PrintFrame path={loc.pathname} />
     </div>
-    {/* Glossary, methodology and tour are terminal-density overlays: they keep the dark mode on Read pages. */}
+    {/* Glossary and methodology are terminal-density overlays: they keep the dark mode on Read pages. */}
     <div data-mode="dark" className="contents">
-      {overlay === "glossary" && <Glossary onClose={close} onTour={startTour} focus={anchor} />}
+      {overlay === "glossary" && <Glossary onClose={close} focus={anchor} />}
       {overlay === "method" && <Methodology onClose={close} focus={anchor} />}
-      {touring && <Tour mode="read" onDone={() => setTouring(false)} />}
     </div>
   </>;
 }

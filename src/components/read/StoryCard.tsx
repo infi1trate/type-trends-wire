@@ -21,8 +21,8 @@ export function Receipt({ href, children, drawer, receipt, onClick, ...rest }: {
     e.preventDefault(); nav.open(r, e.currentTarget);
   }}>{children}</AppLink>;
 }
-export function StoryCard({ s, lead = false, tour }: { s: Story; lead?: boolean; tour?: string | undefined }) {
-  return <article className={lead ? "" : "ed-hair pt-4"} data-tour={tour}>
+export function StoryCard({ s, lead = false }: { s: Story; lead?: boolean }) {
+  return <article className={lead ? "" : "ed-hair pt-4"}>
     <p className="ed-kicker flex flex-wrap items-center gap-2">{s.kicker}</p>
     <h3 className={`${lead ? "ed-h1" : "ed-row-headline"} mt-2`}><Receipt href={s.evidence} className="no-underline hover:underline">{s.headline}</Receipt></h3>
     {s.deck && <p className={`${lead ? "ed-standfirst mt-4" : "ed-small mt-2"}`}>{s.deck}</p>}
@@ -37,9 +37,9 @@ export function RelatedStories({ stories, empty }: { stories: Story[]; empty: st
 /** The compact story card (terminal row): one token-driven rendering for every mode, so it reads right on the dark terminal, the Read
  * pages and the kit. `kicker`, `line` and `time` let the front page's live column add its type chip, one line and relative time. */
 /** The compact story row. `n` is the row's left column: a position, or the story's permanent number ("NO. 48") with `wide`. */
-export function StoryRow({ s, n, tour, id, kicker, line, time, wide }: { s: Story; n?: number | string | undefined; tour?: string | undefined; id?: string | undefined; kicker?: ReactNode; line?: string | null | undefined; time?: ReactNode; wide?: boolean }) {
+export function StoryRow({ s, n, id, kicker, line, time, wide }: { s: Story; n?: number | string | undefined; id?: string | undefined; kicker?: ReactNode; line?: string | null | undefined; time?: ReactNode; wide?: boolean }) {
   return <li className="tk-row" id={id}>
-    <Receipt href={s.evidence} data-tour={tour} className={`tk-row-link group grid min-h-11 gap-x-2 gap-y-1 p-3 ${wide ? "grid-cols-[8ch_1fr] md:grid-cols-[8ch_1fr_auto]" : "grid-cols-[3ch_1fr] md:grid-cols-[3ch_1fr_auto]"}`}>
+    <Receipt href={s.evidence} className={`tk-row-link group grid min-h-11 gap-x-2 gap-y-1 p-3 ${wide ? "grid-cols-[8ch_1fr] md:grid-cols-[8ch_1fr_auto]" : "grid-cols-[3ch_1fr] md:grid-cols-[3ch_1fr_auto]"}`}>
       <span className={`num label ${wide ? "tk-row-ink" : "tk-row-muted"}`} data-story-number={wide ? "" : undefined}>{n ?? "·"}</span>
       <span className="tk-row-ink min-w-0">{kicker ?? <span className="label tk-row-muted">{s.kicker.toUpperCase()} · </span>}<span className="group-hover:underline">{s.headline}</span>{s.basis && <> <BasisChip basis={s.basis} /></>} <span aria-hidden>→</span>{line && <span className="tk-row-line">{line}</span>}</span>
       <span className="label tk-row-muted col-start-2 md:col-start-3">{time ?? <time dateTime={s.at}>{storyTime(s.at).toUpperCase()}</time>}</span>
