@@ -79,7 +79,7 @@ describe("V2 · continuity ledger", () => {
 describe("V3 · no “the tape” in what readers see", () => {
   it("Today's section title and its link", () => {
     expect(FRONT_TAPE_TITLE).toBe("Latest changes");
-    const front = readFileSync("src/components/read/FrontView.tsx", "utf8");
+    const front = ["FrontView.tsx", "FrontBands.tsx"].map(f => readFileSync(`src/components/read/${f}`, "utf8")).join("\n"); // the Latest changes band lives in FrontBands since the elevation pass
     expect(front).toMatch(/All changes/); expect(front).not.toMatch(/The whole tape|>The tape</);
   });
   it("the sticker and the MCP descriptions", () => {
