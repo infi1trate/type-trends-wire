@@ -19,7 +19,7 @@ describe("judge a change once", () => {
   it("stamps oldest first, in chunks", () => {
     expect(stampChunks([9, 3, 3, 7, 1], 2)).toEqual([[1, 3], [7, 9]]);
   });
-  const events = (goldenInput().events as { id: number; domain: string; page_type?: string | null; viewport?: string | null; source?: string | null }[]).filter(e => goldenChecks[e.id]);
+  const events = (goldenInput().events as { id: number; domain: string; type: string; detected_at: string; page_type?: string | null; viewport?: string | null; source?: string | null }[]).filter(e => goldenChecks[e.id]);
   const all = new Map(Object.entries(goldenChecks).map(([k, v]) => [Number(k), v as Check]));
   const compute = async (es: typeof events) => new Map(es.map(e => [e.id, all.get(e.id)!]));
   it("reused verdicts give the same checks, and the same stories, as judging afresh (golden fixture)", async () => {
