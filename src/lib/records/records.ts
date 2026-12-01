@@ -141,3 +141,13 @@ export function sweepUrgent(metas: readonly Pick<RecordMeta, "key" | "computed_a
 export function copiesOfOldBuild(rows: readonly { key: string; k: string | null; b: string | null }[], build: string): string[] {
   return rows.filter(r => (r.key === "data-index" || (r.key.startsWith("data-story:") && r.k === "missing")) && r.b !== build).map(r => r.key).sort();
 }
+
+/** 1 Dec · a record whose computation answered "nothing" (a finished week with no Digest issue, say). The body column cannot hold
+ *  NULL, so the write used to fail on every sweep ("read_records write failed"), the old body was served to readers for ever, and the
+ *  key stayed past its limit, which made every sweep urgent. The sweep stores this marker instead and every read treats the row as absent. */
+export const NONE_BODY = { none: true } as const;
+export const isNoneBody = (b: unknown): boolean => !!b && typeof b === "object" && !Array.isArray(b) && Object.keys(b as object).length === 1 && (b as { none?: unknown }).none === true;
+/** What is stored for a computed body: the body, or the marker when there is none. */
+export const storedBody = (b: unknown): unknown => b ?? NONE_BODY;
+/** A row as readers see it: a row holding the marker reads as no row. */
+export const presentRow = <R extends { body: unknown }>(r: R | null | undefined): R | null => (r && !isNoneBody(r.body) ? r : null);

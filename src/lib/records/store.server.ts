@@ -4,19 +4,19 @@ import { pagedRows } from "../paged";
 import { supabaseAnon } from "../mcp/supabase";
 import { memo, memoBy } from "../memo";
 import { STALE_SERVE_MS, within } from "../deadline";
-import { bodyBytes, kindOf, maxAgeOf, needsRetime, usable, type RecordMeta, type RecordRow } from "./records";
+import { bodyBytes, kindOf, maxAgeOf, needsRetime, presentRow, storedBody, usable, type RecordMeta, type RecordRow } from "./records";
 import { readerNow } from "../reader-context.server";
 
 export async function readRecord<T>(key: string): Promise<RecordRow<T> | null> {
   const { data, error } = await supabaseAnon().from("read_records").select("key,body,computed_at").eq("key", key).maybeSingle();
   if (error) throw error;
-  return (data as RecordRow<T> | null) ?? null;
+  return presentRow(data as RecordRow<T> | null);
 }
 export async function readRecords<T>(keys: string[]): Promise<Map<string, RecordRow<T>>> {
   if (!keys.length) return new Map();
   const { data, error } = await supabaseAnon().from("read_records").select("key,body,computed_at").in("key", keys);
   if (error) throw error;
-  return new Map(((data ?? []) as RecordRow<T>[]).map(r => [r.key, r]));
+  return new Map(((data ?? []) as RecordRow<T>[]).filter(r => presentRow(r)).map(r => [r.key, r]));
 }
 /** Every record's key, kind and age, without bodies (the sweeper and /status). */
 export async function recordMetas(): Promise<RecordMeta[]> {
@@ -89,7 +89,8 @@ export async function writeRecordsCounted(rows: { key: string; body: unknown; so
   if (!rows.length) return { written: [], retimed: [], checked: [] };
   const [{ supabaseAdmin }, { stableHash }] = await Promise.all([import("@/integrations/supabase/client.server"), import("../stable-json")]);
   const t = Date.now(), now = new Date(t).toISOString(), out: string[] = [];
-  const hashed = await Promise.all(rows.map(async r => ({ ...r, hash: await stableHash(r.body ?? null) })));
+  // 1 Dec · "nothing" is stored as the marker (records.ts NONE_BODY): the column takes no NULL, and a failed write left the old body up.
+  const hashed = await Promise.all(rows.map(async r => { const body = storedBody(r.body); return { ...r, body, hash: await stableHash(body) }; }));
   const have = new Map<string, { hash: string | null; at: string }>(), keys = [...new Set(hashed.map(r => r.key))];
   for (let i = 0; i < keys.length; i += 100) {
     const { data, error } = await supabaseAdmin.from("read_records").select("key,body_hash,computed_at").in("key", keys.slice(i, i + 100));
@@ -106,13 +107,13 @@ export async function writeRecordsCounted(rows: { key: string; body: unknown; so
   const flush = async () => {
     if (!batch.length) return;
     const { error } = await supabaseAdmin.from("read_records").upsert(batch, { onConflict: "key" });
-    if (error) throw new Error("read_records write failed");
+    if (error) { console.error("read_records write failed", (error as { code?: string }).code ?? "error", batch.map(b => b.key).slice(0, 5).join(",")); throw new Error("read_records write failed"); }
     out.push(...batch.map(b => b.key)); batch = []; size = 0;
   };
   for (const r of changed) {
     const bytes = bodyBytes(r.body);
     if (size + bytes > 1_500_000) await flush();
-    batch.push({ key: r.key, kind: kindOf(r.key), body: (r.body ?? null) as never, computed_at: now, changed_at: now, source: r.source.slice(0, 60), bytes, body_hash: r.hash }); size += bytes;
+    batch.push({ key: r.key, kind: kindOf(r.key), body: r.body as never, computed_at: now, changed_at: now, source: r.source.slice(0, 60), bytes, body_hash: r.hash }); size += bytes;
   }
   await flush();
   const source = rows[0]!.source.slice(0, 60);
