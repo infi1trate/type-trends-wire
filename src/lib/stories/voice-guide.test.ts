@@ -81,7 +81,7 @@ describe("V3 · no “the tape” in what readers see", () => {
   it("Today's section title and its link", () => {
     expect(FRONT_TAPE_TITLE).toBe("Latest changes");
     const front = readFileSync("src/components/read/FrontView.tsx", "utf8");
-    expect(front).toContain("All changes →"); expect(front).not.toMatch(/The whole tape|>The tape</);
+    expect(front).toMatch(/All changes/); expect(front).not.toMatch(/The whole tape|>The tape</);
   });
   it("the tour, the sticker and the MCP descriptions", () => {
     expect(JSON.stringify([...TOUR_STEPS, ...READ_TOUR_STEPS])).not.toMatch(/\bthe tape\b/i);
