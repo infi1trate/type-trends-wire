@@ -41,5 +41,13 @@ export function buildNeedMs(recent: readonly (Record<string, unknown> | null | u
   const cores = recent.map(buildCoreMs).filter((x): x is number => x != null).slice(0, BUILD_NEED_RUNS);
   return Math.max(BUILD_NEED_FLOOR_MS, cores.length ? Math.max(...cores) + BUILD_NEED_MARGIN_MS : 0);
 }
+/** The most room a build is ever given: going first in a job of `limitMs`, less the 10 s the job keeps for what follows the build and
+ *  FIRST_TURN_SLACK_MS for the marked work and the quick check before it. A need above that can never be met, and waiting cannot make
+ *  it so, so the need is capped there (the build's own deadline still stops a build that runs long). 30 Nov, 5:31 pm ET: one 15.7 s
+ *  build set the need to 15.9 s against 15.6 s of first-turn room; no build started for sixteen hours, each slot recording an ok
+ *  "not run", and with no new build the need never came down. */
+export const JOB_KEEPS_MS = 10_000, FIRST_TURN_SLACK_MS = 2_500;
+export const bestRoomMs = (limitMs: number) => Math.max(0, limitMs - JOB_KEEPS_MS - FIRST_TURN_SLACK_MS);
+export const cappedNeedMs = (needMs: number, limitMs: number) => Math.min(needMs, bestRoomMs(limitMs));
 /** A full build is started only when the room left covers what it needs. */
 export const roomFor = (leftMs: number, needMs: number) => leftMs >= needMs;

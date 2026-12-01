@@ -25,7 +25,7 @@ import { triedWriter, writeStories, writerIO, type WriterIO, type WriteResult } 
 import { AI_MODELS } from "../ai-models";
 import type { Ctx } from "./candidates";
 import { carouselEventIds, isShowcaseSector } from "../carousel";
-import { buildNeedMs, newTiming, roomFor, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
+import { buildNeedMs, cappedNeedMs, JOB_KEEPS_MS, newTiming, roomFor, timed, timingDetail, type BuildPhase, type BuildTiming } from "./build-timing";
 import { AFTER_PARTS, afterPlan, afterSettled, dropsPrint, type AfterMark, type AfterPart } from "./after-store";
 import { desktopOf, pagesSideBySide } from "./load-plan";
 import { AWAITING, DESKS_ON, isPending, type ReviewSummary } from "../newsroom/review";
@@ -598,7 +598,7 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
   const { limitMs, tailUntil, ...build } = extra, LIMIT = Math.min(JOB_LIMIT_MS, limitMs ?? JOB_LIMIT_MS);
   const studies = (j: string, t: number, l: number) => tailWork(j, t, l, tailUntil);
   try {
-    const now = Date.now(), left = LIMIT - (now - jobStartedAt) - 10_000;
+    const now = Date.now(), left = LIMIT - (now - jobStartedAt) - JOB_KEEPS_MS;
     // Story build room · a build with too little room is no longer dropped without a word: it is checked and recorded "not run" (below).
     // Only when not even the quick check and its rows fit (under ROWS_MS before the limit) does it return at once.
     if (LIMIT - (now - jobStartedAt) < ROWS_MS || now - lastRun < MIN_INTERVAL_MS) { await studies(job, jobStartedAt, LIMIT); return null; }
@@ -621,7 +621,8 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
     }
     // Story build room · started only when the room left covers the slowest recent build plus a margin (build-timing.ts); otherwise an
     // ok "not run" row with the seconds left and needed, owed first place in the next follow-ups slot (wire-followups.ts buildOwed).
-    const need = buildNeedMs(await recentBuildMs(qdb));
+    // Capped at the room a build gets when it goes first: a need no slot can meet would stop every build (1 Dec).
+    const need = cappedNeedMs(buildNeedMs(await recentBuildMs(qdb)), LIMIT);
     if (!roomFor(Math.max(0, left), need)) {
       const nnote = `${job} · not run: ${(Math.max(0, left) / 1000).toFixed(1)} s left, needs ${(need / 1000).toFixed(1)} s`;
       await run.finish(true, nnote, { why: quick.why, not_run: true, owed: true, left_ms: Math.max(0, left), need_ms: need });

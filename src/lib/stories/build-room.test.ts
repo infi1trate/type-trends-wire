@@ -1,6 +1,6 @@
 // Story build room · timings, the room a build needs, the build's turn in the follow-ups pass, and the cheaper load giving the same input.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BUILD_NEED_FLOOR_MS, BUILD_NEED_MARGIN_MS, buildCoreMs, buildNeedMs, newTiming, roomFor, timed, timingDetail } from "./build-timing";
+import { BUILD_NEED_FLOOR_MS, BUILD_NEED_MARGIN_MS, bestRoomMs, buildCoreMs, buildNeedMs, cappedNeedMs, newTiming, roomFor, timed, timingDetail } from "./build-timing";
 import { bounded, desktopOf, pagesSideBySide } from "./load-plan";
 import { BUILD_ROOM_MS, PASS_END_MS, URGENT_SWEEP_MS, buildOwed, stepOrder, sweepLimitMs } from "../jobs/wire-followups";
 import golden from "./golden/__fixtures__/golden.json";
@@ -31,6 +31,17 @@ describe("the room a full build needs", () => {
     expect(buildNeedMs([{ total: 7_000 }, { total: 9_000 }, { total: 30_000, in: "checks" }])).toBe(9_000 + BUILD_NEED_MARGIN_MS);
     expect(buildNeedMs([{ total: 5_000 }, { total: 5_000 }, { total: 5_000 }, { total: 5_000 }, { total: 5_000 }, { total: 20_000 }])).toBe(BUILD_NEED_FLOOR_MS);
     expect(roomFor(9_999, 10_000)).toBe(false);
+  });
+  it("the need is capped at the room a build gets when it goes first, so one slow build cannot stop every build after it", () => {
+    // 30 Nov 5:31 pm ET: total 15,150 less writer 922 and sheets 286, plus the margin = 15,942 needed; a build going first had 15.5–15.6 s.
+    const need = buildNeedMs([{ total: 15_150, writer: 922, sheets: 286 }, { total: 11_439, writer: 929, sheets: 337 }]);
+    expect(need).toBe(15_942);
+    expect(roomFor(15_618, need)).toBe(false);                       // what happened on every slot for sixteen hours
+    expect(bestRoomMs(27_000)).toBe(14_500);
+    expect(cappedNeedMs(need, 27_000)).toBe(14_500);
+    expect(roomFor(15_480, cappedNeedMs(need, 27_000))).toBe(true);  // the build that goes first starts
+    expect(roomFor(5_400, cappedNeedMs(need, 27_000))).toBe(false);  // the build after a sweep still waits its turn
+    expect(cappedNeedMs(9_000, 27_000)).toBe(9_000);                 // an ordinary need is not touched
     expect(roomFor(10_000, 10_000)).toBe(true);
   });
 });
