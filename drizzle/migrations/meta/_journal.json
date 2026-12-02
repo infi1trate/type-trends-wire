@@ -771,6 +771,13 @@
       "when": 1796140580901,
       "tag": "0109_change_judged",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1796224032320,
+      "tag": "0110_close_public_digest_and_judged_reads",
+      "breakpoints": true
     }
   ]
 }
