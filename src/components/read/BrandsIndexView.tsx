@@ -77,7 +77,7 @@ export function BrandsIndexView({ v, all = false }: { v: BrandsView; all?: boole
         // S1 · the directory as tiles (a compact row under 480 px): logo plate, name, sector chip, moves and last change, the latest move.
         : <><CompareSelection>{control=><ul className="brand-grid mt-3" aria-label="Tracked brands" data-brand-grid="">{(all || more ? idx.rows : idx.rows.slice(0, BRANDS_FIRST)).map((s, i) => { const name = s.name ?? s.domain, moved = movedNow.has(s.domain);
           const facts = `${s.moves} ${s.moves === 1 ? "change" : "changes"} · ${s.lastChange ? `changed ${shortDay(s.lastChange, year)}` : voiced("read.brandsIndexView.1")}`;
-          return <li key={s.domain} className="brand-grid-item flex flex-col [&>.brand-tile]:h-auto">
+          return <li key={s.domain} className="brand-grid-item flex flex-col [&>.brand-tile]:h-auto [&>.brand-tile]:grow">
             <Link to="/brands/$domain" params={{ domain: s.domain }} className="brand-tile" data-brand-tile="" aria-label={`${name}, ${sectorName(s.sector)}, ${facts}${moved ? ", moved this week" : ""}`}>
               <BrandMark icon={icons[s.domain]} name={name} size={72} mobileSize={56} eager={i < 10} />
               <span className="brand-tile-body">

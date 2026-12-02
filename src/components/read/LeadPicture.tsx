@@ -7,6 +7,7 @@ import { hexName } from "@/lib/agency/changes";
 import { Swatches, pr } from "@/components/digest/Editorial";
 import { BrandMark } from "./BrandMark";
 import { LEAD_SIZES } from "@/lib/first-paint";
+import { longDay } from "@/lib/pictures";
 
 /** `high` (C1b): whether the picture asks for high priority; by default every eager picture does. Today's stack asks it for its first
  *  picture only (the one its first flush announces), so the second does not compete with it. */
@@ -21,7 +22,7 @@ export function LeadFigure({ i, sizes, eager, label, compact = false, bare = fal
       <a href={i.live} target="_blank" rel="noopener" className="ed-tap min-w-0" title={i.domain} {...pr(i.live)}><span className="min-w-0 truncate">{i.domain}</span></a>
       <a href={i.report} className="ed-tap shrink-0" aria-label={`Report this image of ${i.domain}`}>Report</a>
     </figcaption> : <figcaption className="ed-caption mt-1">
-      <span className="block">{i.section} · {i.domain} · captured <time dateTime={i.date} className="whitespace-nowrap">{i.date}</time></span>
+      <span className="block">{i.section} · {i.domain} · captured <time dateTime={i.date} className="whitespace-nowrap">{longDay(i.date)}</time></span>
       <span className="flex flex-wrap gap-x-4">
         <a href={i.live} target="_blank" rel="noopener" className="ed-tap" {...pr(i.live)}>Live site ↗</a>
         <a href={i.report} className="ed-tap">Report this image</a>
@@ -62,7 +63,7 @@ export function LeadPicture({ plan, eager = true, className = "", tileSizes = LE
     {plan.items.map(i => <LeadFigure key={i.asset} i={i} sizes={LEAD_SIZES.pair} eager={eager} compact={compact} label={compact ? (i.role === "before" ? "Before" : "After") : `${i.role === "before" ? "Before" : "After"} · ${i.date}`} />)}
   </div>);
   if (plan.kind === "single" || plan.kind === "card") return wrap(plan.kind, <div className="max-w-[720px]">{plan.items[0] && <LeadFigure i={plan.items[0]} sizes={LEAD_SIZES.single} eager={eager} compact={compact} />}</div>);
-  if (plan.kind === "mosaic") return wrap("mosaic", <ul className={`grid grid-cols-2 gap-x-4 ${compact ? "gap-y-3" : "gap-y-6"}`}>
+  if (plan.kind === "mosaic") return wrap("mosaic", <ul className={`grid grid-cols-2 gap-x-4 ${compact ? "gap-y-3" : "gap-y-6"}`} data-lead-count={plan.items.length}>
     {plan.items.map((i, k) => <li key={i.asset} className="min-w-0"><LeadFigure i={i} sizes={tileSizes} eager={eager && k < 2} compact={compact} /></li>)}
   </ul>);
   if (plan.kind === "words" && plan.words) return wrap("words", <ul className="ledger" data-lead-words="">{plan.words.map((w, k) => <li key={k} className="ledger-row flex flex-col gap-1 px-2 py-3 md:flex-row md:items-baseline md:gap-4">

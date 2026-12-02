@@ -1193,7 +1193,7 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
   .search-results { background: var(--sys-color-surface); }
   .search-results > li + li { border-top: var(--sys-rule-hairline) solid var(--sys-color-rule-muted); }
   .digest .quiet-tabs { border-top: 0; border-bottom: var(--sys-rule-hairline) solid var(--sys-color-rule); }
-  .digest .quiet-tabs a { text-decoration: none; }
+  .digest .quiet-tabs a { text-decoration: none; gap: .4em; }
   .digest .quiet-tabs a[aria-current="page"] { text-decoration: underline; text-decoration-color: var(--sys-color-highlight); text-decoration-thickness: var(--sys-rule-strong); text-underline-offset: var(--sys-space-2); }
   .digest .quiet-sort a { text-decoration: none; padding-inline: var(--sys-space-2); }
   .digest .quiet-sort a[aria-current="true"] { background: var(--sys-color-highlight); }
@@ -1463,3 +1463,8 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 .digest .front-formats a[aria-current="true"] { border-bottom-width: var(--sys-rule-strong); border-bottom-color: var(--sys-color-highlight); }
 /* The format row's links sat 3 px below their list, where the list's own scrolling clipped the chosen filter's underline. */
 .digest .front-formats a { margin-bottom: 0; }
+/* Three story pictures share one row from 1024 px: in two columns the third sat alone beside an empty half. (Unlayered: it replaces a utility.) */
+@media (min-width: 1024px) { .digest [data-lead-picture="mosaic"] > ul[data-lead-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Brand cards: a sector name longer than the card ends in an ellipsis instead of being cut mid-letter at the card's edge. */
+.digest .brand-tile-body, .digest .brand-tile-chips { min-width: 0; max-width: 100%; }
+.digest .brand-tile-chips .ledger-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
