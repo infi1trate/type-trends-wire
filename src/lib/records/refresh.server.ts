@@ -10,7 +10,7 @@ import { pagedRows } from "../paged";
 import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, type PageKind, type RecordMeta, type SharedKey } from "./records";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
@@ -119,7 +119,9 @@ const stepOf = (what: string) => {
 };
 export const estimateOf = (what: string, seed: Partial<Record<string, number>> = {}) => {
   const step = stepOf(what), isPage = step.startsWith("page:");
-  return learned.get(step) ?? seed[step] ?? (isPage ? seed["page"] : undefined) ?? STEP_ESTIMATE_MS[step] ?? (isPage ? STEP_ESTIMATE_MS["page"] : undefined) ?? 5_000;
+  // What this server instance has seen is kept per exact key (2 Dec): by kind, a light collection page (0.3 s) reset the estimate
+  // for the heavy one (collection:changed-this-month:1), which was then started with too little time left and cut off, pass after pass.
+  return learned.get(what) ?? seed[step] ?? (isPage ? seed["page"] : undefined) ?? STEP_ESTIMATE_MS[step] ?? (isPage ? STEP_ESTIMATE_MS["page"] : undefined) ?? 5_000;
 };
 
 const TIMED_OUT = Symbol("timed out");
@@ -146,14 +148,15 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   /** Run one step if its estimate fits (an urgent step runs whatever its estimate: D1c); cut it off at the deadline. Returns false when
    *  the step was skipped or cut off. */
   const attempt = async (what: string, f: () => Promise<void>, urgent = false): Promise<boolean> => {
-    const step = stepOf(what), est = estimateOf(what, o.estimates);
+    const est = estimateOf(what, o.estimates);
     if (urgent ? left() <= 0 : left() < est) { out.timed_out = true; out.skipped++; return false; }
     const t0 = now();
     try {
       const r = await within(left(), f());
       const took = now() - t0;
-      if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(step, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
-      learned.set(step, took);
+      if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(what, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
+      learned.set(what, took);
+      (out.took ??= {})[what] = took;
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
   };
@@ -283,7 +286,7 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     const r = await refreshRecords({ job, deadline, ...rest });
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }

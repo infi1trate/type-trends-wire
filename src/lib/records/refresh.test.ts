@@ -1,7 +1,7 @@
 // The record refresh keeps to its deadline: a crawl batch only rewrites its own brands' cards, and a slow step can never hold a call
 // past the deadline (fake steps, fake clock where the clock matters).
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
+import { estimateOf, refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); }, writeRecords: async () => { throw new Error("real store must not be used"); } }));
 
@@ -54,6 +54,15 @@ describe("a crawl batch (only: captured)", () => {
 });
 
 describe("the full sweep", () => {
+  it("a light page finishing fast does not shrink the estimate of a heavier page of the same kind", async () => {
+    // 2 Dec: collection pages shared one learned estimate, so a 0.3 s page let the slow one start with seconds too few and be cut off.
+    const f = fakes({ pageKeys: async () => ["collection:light:1"] });
+    const r = await refreshRecords({ job: "wire", deadline: Date.now() + 30_000, deps: f.deps });
+    expect(f.calls).toContain("page collection:light:1");
+    expect(r.took?.["collection:light:1"]).toBeLessThan(500);
+    expect(estimateOf("collection:light:1")).toBeLessThan(500);
+    expect(estimateOf("collection:heavy:1")).toBe(2_000);
+  });
   const tiny = { metas: 5, sites: 5, "page-keys": 5, "card-chunk": 5, "site-index": 5, signals: 5, rebrands: 5, "moving-runs": 5, "quarter-series": 5, "brand-similar": 5, "brand-sector": 5, page: 5 };
   it("cuts a slow step off at the deadline and reports timed_out", async () => {
     const f = fakes({ shared: async k => { f.calls.push(`shared ${k}`); return k === "signals" ? hang() : {}; } });
