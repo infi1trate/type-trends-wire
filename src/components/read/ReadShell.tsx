@@ -84,10 +84,11 @@ export function ShellClock() {
   </span>;
 }
 
+/** The nameplate's date is the reader's own day (set in the browser after load): at 7 pm in New York a UTC date already read tomorrow. */
 function ShellDate() {
   const [date, setDate] = useState<Date | null>(null);
   useEffect(() => { setDate(new Date()); }, []);
-  return <p className="ed-kicker masthead-date">{date ? <time dateTime={date.toISOString().slice(0, 10)}>{date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}</time> : <span aria-hidden="true">\u00a0</span>}</p>;
+  return <p className="ed-kicker masthead-date">{date ? <time dateTime={`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`}>{date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</time> : <span aria-hidden="true">\u00a0</span>}</p>;
 }
 
 /** Tailwind classes for an item that sits in the bar from its breakpoint up (and in the Menu sheet below it). */
