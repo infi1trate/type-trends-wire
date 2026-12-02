@@ -27,7 +27,7 @@ export function AgencyShell({ children, label, crumb }: { children: ReactNode; l
         <a href="/#g-stage" className="ed-tap">Glossary</a>
         {GATE_ENABLED && <form method="post" action="/lock" className="no-print contents"><button type="submit" className="ed-tap cursor-pointer underline">Lock</button></form>}
       </div>
-      <p className="ed-wrap ed-caption mt-3 max-w-[72ch]">Every number links to its receipts in the terminal. Measured from public homepages; AI tags are marked as estimates. Thumbnails are small credited homepage crops linked to the site.</p>
+      <div className="ed-wrap"><p className="ed-caption mt-3 max-w-[72ch]">Every number links to its receipts in the terminal. Measured from public homepages; AI tags are marked as estimates. Thumbnails are small credited homepage crops linked to the site.</p></div>
     </footer>
   </ReadShell>;
 }

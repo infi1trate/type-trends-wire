@@ -10,7 +10,7 @@ import { pagedRows } from "../paged";
 import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, type PageKind, type RecordMeta, type SharedKey } from "./records";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
@@ -136,7 +136,7 @@ export type RefreshOptions = { job: string; deadline: number; domains?: string[]
 /** Rewrite what is due (or forced) until the deadline. `domains`: brands just captured, whose cards are rewritten first.
  *  `only: "captured"`: those cards and nothing else (a crawl batch). */
 export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> {
-  const now = o.now ?? Date.now, deps: RefreshDeps = { ...DEFAULT_DEPS, ...o.deps }, out: RefreshResult = { written: [], retimed: [], checked: [], skipped: 0, timed_out: false, errors: [], overdue_tried: [] };
+  const now = o.now ?? Date.now, deps: RefreshDeps = { ...DEFAULT_DEPS, ...o.deps }, out: RefreshResult = { written: [], retimed: [], checked: [], skipped: 0, timed_out: false, errors: [], cut: [], overdue_tried: [] };
   const left = () => o.deadline - now();
   const write = async (rows: Row[], wo?: { set?: string }) => {
     if (!rows.length) return;
@@ -152,7 +152,7 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     try {
       const r = await within(left(), f());
       const took = now() - t0;
-      if (r === TIMED_OUT) { out.timed_out = true; out.errors.push(`${what}: cut off at the deadline`); learned.set(step, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
+      if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(step, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
       learned.set(step, took);
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
@@ -268,8 +268,8 @@ export function overdueFirst(keys: readonly string[], metaOf: (key: string) => {
 }
 
 /** The sweep's run note: "wire · 6 written, 9 re-timed, 4 skipped, timed out, 1 error (rebrands: rebrands_incomplete)". */
-export const sweepNote = (job: string, r: Pick<RefreshResult, "written" | "retimed" | "skipped" | "timed_out" | "errors"> & { checked?: string[] }) =>
-  `${job} · ${r.written.length} written, ${r.retimed.length} re-timed${r.checked?.length ? `, ${r.checked.length} checked unchanged` : ""}, ${r.skipped} skipped${r.timed_out ? ", timed out" : ""}${r.errors.length ? `, ${r.errors.length} error${r.errors.length === 1 ? "" : "s"} (${r.errors.slice(0, 2).join("; ").slice(0, 160)})` : ""}`;
+export const sweepNote = (job: string, r: Pick<RefreshResult, "written" | "retimed" | "skipped" | "timed_out" | "errors"> & { checked?: string[]; cut?: string[] }) =>
+  `${job} · ${r.written.length} written, ${r.retimed.length} re-timed${r.checked?.length ? `, ${r.checked.length} checked unchanged` : ""}, ${r.skipped} skipped${r.timed_out ? ", timed out" : ""}${r.cut?.length ? `, ${r.cut.length} cut off (${r.cut.slice(0, 2).join(", ").slice(0, 120)})` : ""}${r.errors.length ? `, ${r.errors.length} error${r.errors.length === 1 ? "" : "s"} (${r.errors.slice(0, 2).join("; ").slice(0, 160)})` : ""}`;
 const MIN_LEFT_MS = 6_000, MIN_LEFT_CAPTURED_MS = 1_000;
 /** The end of a job's call: whatever time the call has left (CALL_BUDGET_MS minus a safety margin, or `limitMs` from `jobStartedAt`
  *  when shorter) goes to records. Never throws. */
@@ -281,9 +281,9 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     // N4c · a job run row for the sweep (not for tests, which inject deps).
     const run = o.deps ? null : await (await import("../jobs/runs.server")).startRun("records-refresh", { note: job });
     const r = await refreshRecords({ job, deadline, ...rest });
-    console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors });
+    console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }

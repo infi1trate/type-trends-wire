@@ -95,6 +95,6 @@ export function DigestFooter({ footer }: { footer: { methodology: string; glossa
       {GATE_ENABLED && <form method="post" action="/lock" className="no-print contents"><button type="submit" className="ed-tap cursor-pointer uppercase">Lock</button></form>}
     </div>
     {footer.contact && <p className="ed-wrap ed-caption mt-3">Spotted an error? <a href={footer.contact}>Write to the editor</a>.</p>}
-    <p className="ed-wrap ed-caption mt-4 max-w-[72ch]">Every number links to its receipts in the terminal. Thumbnails are small homepage crops, credited and linked to the site; owners can ask for removal and the site is then shown by name only.</p>
+    <div className="ed-wrap"><p className="ed-caption mt-4 max-w-[72ch]">Every number links to its receipts in the terminal. Thumbnails are small homepage crops, credited and linked to the site; owners can ask for removal and the site is then shown by name only.</p></div>
   </footer>;
 }

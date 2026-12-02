@@ -1,7 +1,7 @@
 // The record refresh keeps to its deadline: a crawl batch only rewrites its own brands' cards, and a slow step can never hold a call
 // past the deadline (fake steps, fake clock where the clock matters).
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshRecords, resetStepEstimates, type RefreshDeps } from "./refresh.server";
+import { refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); }, writeRecords: async () => { throw new Error("real store must not be used"); } }));
 
@@ -61,7 +61,10 @@ describe("the full sweep", () => {
     const r = await refreshRecords({ job: "wire", deadline: t0 + 300, deps: f.deps, estimates: tiny });
     expect(Date.now() - t0).toBeLessThan(450);
     expect(r.timed_out).toBe(true);
-    expect(r.errors.join(" ")).toContain("signals: cut off at the deadline");
+    // A cut-off step waits for the next sweep: it is named, and it is not an error (the run row stays ok).
+    expect(r.cut).toContain("signals");
+    expect(r.errors).toEqual([]);
+    expect(sweepNote("wire", r)).toContain("1 cut off (signals)");
   });
   it("the same applies to a forced crawl finish", async () => {
     const f = fakes({ sector: () => hang() });

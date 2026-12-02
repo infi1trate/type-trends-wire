@@ -1468,3 +1468,5 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 /* Brand cards: a sector name longer than the card ends in an ellipsis instead of being cut mid-letter at the card's edge. */
 .digest .brand-tile-body, .digest .brand-tile-chips { min-width: 0; max-width: 100%; }
 .digest .brand-tile-chips .ledger-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chosen tab on /brands carries one line under the whole label: an underline on a flex link broke at the gap before the count. (Unlayered: it replaces the underline utilities.) */
+.digest .quiet-tabs a[aria-current="page"] { text-decoration: none; box-shadow: inset 0 calc(-1 * var(--sys-rule-strong)) 0 var(--sys-color-highlight); padding-bottom: var(--sys-space-1); }
