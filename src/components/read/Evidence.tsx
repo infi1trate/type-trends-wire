@@ -61,7 +61,7 @@ export function CoverFigure({ c }: { c: Cover }) {
     <a href={c.live} target="_blank" rel="noopener" aria-label={`Open ${c.domain} (live site)`} className="brand-cover" style={coverBox(c.width, c.height, COVER_CAP_REM)} {...pr(c.live)}>
       <img src={c.src} width={c.width} height={c.height} alt={c.alt} loading="eager" fetchPriority="high" decoding="async" />
     </a>
-    <figcaption className="ed-caption mt-1 flex flex-wrap gap-x-1 max-sm:min-h-[3lh]">
+    <figcaption className="ed-caption mt-1 flex flex-wrap items-baseline gap-x-1 max-sm:min-h-[3lh]">
       <span>{c.what} · captured <time dateTime={c.at}>{longDayOf(c.at)}</time> ·</span>
       <a href={c.live} target="_blank" rel="noopener" className="ed-tap" {...pr(c.live)}>Live site</a><span aria-hidden="true">·</span>
       <a href={c.report} className="ed-tap">Report this image</a>

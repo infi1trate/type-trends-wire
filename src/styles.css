@@ -1201,6 +1201,8 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
   .digest :is(.quiet-sort a,.cat-chip,.ed-tap,.c-secondary,.ed-footer a):is(:hover,:focus-visible) { text-decoration: underline; }
   .digest .cat-chip:not(.cat-chip-on) { box-shadow: none; background: var(--sys-color-paper-dark); }
   .digest .ed-tap { min-height: var(--sys-tap); }
+  /* With a mouse the caption links go back to text height: at 44 px they sat half a line below the caption they belong to. */
+  @media (min-width: 1024px) { .digest .ed-tap { min-height: 0; } }
   .c-secondary, .c-quiet { display: inline-flex; align-items: center; justify-content: center; gap: var(--sys-space-2); min-height: var(--sys-tap); padding: 0 var(--sys-space-3); border: 0; background: transparent; color: var(--sys-color-ink); font-family: var(--sys-text-kicker-family); font-weight: 600; font-size: var(--sys-text-kicker-size); letter-spacing: 0; cursor: pointer; text-decoration: none; }
   .c-secondary:is(:hover,:focus-visible) { text-decoration: underline; }
   .c-quiet { background: var(--tk-surface-sunken); }
@@ -1265,6 +1267,8 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
    off the screen (seen on the live page at 390 px, 1 Dec), and Menu is the phone's only way to the sections. */
 @media (min-width: 768px) and (max-width: 1023px) { .digest .shell-switch { display: inline-flex; } }
 @media (max-width: 767px) { .digest .shell-nav > span > .shell-switch { display: none; } .digest .shell-nav > span { justify-content: space-between; } }
+/* Phones: the section links live in the Menu sheet. Left in the bar at no width, they still took a gap and pushed the sector picker and Menu 20 px off the page's edges. */
+@media (max-width: 767px) { .digest .shell-nav > .shell-sections { display: none; } .digest .shell-sector select { padding-left: 0; } }
 
 /* Pack 2 · Today's opening spread: a full-bleed band in the Plate colour (living design still drives --tk-plate-*), no box. */
   .digest .hero-band { background: var(--tk-plate-bg); color: var(--tk-plate-fg); overflow: hidden; }
