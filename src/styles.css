@@ -1238,7 +1238,6 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
     .shell-nav { gap: var(--sys-space-3); flex-wrap: wrap; }
     .shell-sections { flex-basis: 100%; }
     .shell-nav > span { width: 100%; justify-content: space-between; }
-    .shell-switch { display: inline-flex; }
   }
 }
 /* The existing Arrive gesture, occupying only the opening tenth of each cycle. */
@@ -1261,7 +1260,11 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 .c-raised[data-state="active"] { transform: translate(var(--sys-elevation-pressed), var(--sys-elevation-pressed)); box-shadow: none; }
 :is(.c-raised,.c-secondary,.c-quiet)[data-state="focus"] { outline: var(--sys-rule-strong) solid var(--sys-color-ink); outline-offset: var(--sys-space-1); }
 .c-secondary[data-state="hover"], .c-secondary[data-state="focus"] { text-decoration: underline; }
-@media (max-width: 1023px) { .digest .shell-sections { display: block; } .digest .shell-switch { display: inline-flex; } }
+@media (max-width: 1023px) { .digest .shell-sections { display: block; } }
+/* The Read / Terminal switch shows in the bar from 768 px. On a phone it lives in the Menu sheet: in the bar it pushed the Menu button
+   off the screen (seen on the live page at 390 px, 1 Dec), and Menu is the phone's only way to the sections. */
+@media (min-width: 768px) and (max-width: 1023px) { .digest .shell-switch { display: inline-flex; } }
+@media (max-width: 767px) { .digest .shell-nav > span > .shell-switch { display: none; } .digest .shell-nav > span { justify-content: space-between; } }
 
 /* Pack 2 · Today's opening spread: a full-bleed band in the Plate colour (living design still drives --tk-plate-*), no box. */
   .digest .hero-band { background: var(--tk-plate-bg); color: var(--tk-plate-fg); overflow: hidden; }
@@ -1454,3 +1457,5 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 }
 /* The format row's chosen filter carries the same yellow underline as the navigation (unlayered: it sits over utility classes). */
 .digest .front-formats a[aria-current="true"] { border-bottom-width: var(--sys-rule-strong); border-bottom-color: var(--sys-color-highlight); }
+/* The format row's links sat 3 px below their list, where the list's own scrolling clipped the chosen filter's underline. */
+.digest .front-formats a { margin-bottom: 0; }
