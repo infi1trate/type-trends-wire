@@ -33,6 +33,9 @@ export const cleanText = (_key, value) => (typeof value === "string" && /[\u0000
   ? (value.toWellFormed ? value.toWellFormed() : value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd")).replace(/\u0000/g, "")
   : value);
 
+// A post that gets no answer is given up after two minutes and tried again like any other failed attempt (2 Dec 2026: a run sat
+// for 37 minutes with nothing in its log; no call to the site had a time limit).
+const POST_LIMIT_MS = Number(process.env.POST_LIMIT_MS ?? 120_000);
 export function makePoster({ endpoint, secret, dry, runId }) {
   const ready = dry ? async () => {} : () => gateFor(endpoint)();   // made on first post: the endpoint may not be set when this module loads
   return async function post(body) {
@@ -44,7 +47,7 @@ export function makePoster({ endpoint, secret, dry, runId }) {
     for (let attempt = 1; attempt <= 4; attempt++) {
       await ready();   // ask the site first, and keep the gap between posts (gate.js)
       const t0 = Date.now();
-      const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", "x-crawl-secret": secret }, body: payload }).catch((e) => ({ ok: false, status: 0, text: async () => String(e?.cause?.code ?? e?.message ?? e) }));
+      const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", "x-crawl-secret": secret }, body: payload, signal: AbortSignal.timeout(POST_LIMIT_MS) }).catch((e) => ({ ok: false, status: 0, text: async () => String(e?.cause?.code ?? e?.message ?? e) }));
       if (r.ok) return r.json().catch(() => ({}));
       const msg = (await r.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
       if (r.status >= 400 && r.status < 500 && r.status !== 429) throw new Error(`ingest rejected (${r.status}): ${msg}`);

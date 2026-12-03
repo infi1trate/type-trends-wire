@@ -180,3 +180,26 @@ test("pickCaptures: one per half-year, skips filled buckets", async () => {
   assert.equal(p[0].timestamp, "20210402000000"); // nearest the Apr 1 midpoint
   assert.equal(pickCaptures(rows, { now, have: ["2021-02-01T00:00:00Z"] }).length, 1);
 });
+
+test("a site that runs over its time limit is given up, what it holds is closed, and the run goes on", async () => {
+  const { withLimit, siteLine } = await import("../src/library-lib.js");
+  let closed = 0;
+  const never = new Promise(() => {});
+  const t0 = Date.now();
+  const r = await withLimit(never, 40, { onLimit: () => { closed++; } });
+  assert.deepEqual(r, { error: "site_time_limit" });
+  assert.equal(closed, 1);
+  assert.ok(Date.now() - t0 < 500);
+  // Work that finishes in time is returned as it is, and nothing is closed.
+  const ok = await withLimit(Promise.resolve({ snapshots: 3 }), 40, { onLimit: () => { closed++; } });
+  assert.deepEqual(ok, { snapshots: 3 });
+  await new Promise((s) => setTimeout(s, 60));
+  assert.equal(closed, 1);
+  // A failing close does not break the run.
+  assert.deepEqual(await withLimit(never, 10, { onLimit: () => { throw new Error("already closed"); } }), { error: "site_time_limit" });
+  // One line per site says what happened and how long it took.
+  assert.equal(siteLine("a.com", { snapshots: 3 }, 12_340), "site a.com: 3 snapshots in 12.3 s");
+  assert.equal(siteLine("a.com", { snapshots: 1 }, 900), "site a.com: 1 snapshot in 0.9 s");
+  assert.equal(siteLine("b.com", { skipped: true }, 40), "site b.com: skipped in 0.0 s");
+  assert.equal(siteLine("c.com", { error: "site_time_limit" }, 300_000), "site c.com: failed (site_time_limit) in 300.0 s");
+});

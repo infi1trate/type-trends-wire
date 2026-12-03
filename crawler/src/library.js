@@ -23,7 +23,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs"
 import { VIEWPORTS, UA, makePoster, robotsOk, openPage, analyzePage, evalSettled, errorCode } from "./core.js";
 import { extractLibraryExtras } from "./extract-library.js";
 import { extractStructure } from "./extract-structure.js";
-import { parseLibrary, discoverPages, choosePages, htmlHash, contentHash, signalsHash, pickCaptures, parseSlice, inSlice, pickVanguard } from "./library-lib.js";
+import { parseLibrary, discoverPages, choosePages, htmlHash, contentHash, signalsHash, pickCaptures, parseSlice, inSlice, pickVanguard, withLimit, siteLine } from "./library-lib.js";
 import sharp from "sharp";
 import { encodeThumb, captureBody, makeThumbSender } from "./thumbs.js";
 import { captureCrops, capturePageTop, makeCropSender } from "./crops.js";
@@ -33,6 +33,10 @@ const MODE = process.env.LIBRARY_MODE ?? "full";
 // LIBRARY_FORCE_HOME=1 stores every home snapshot once even when nothing changed (used to fill a newly added reading such as structure).
 const FORCE_HOME = process.env.LIBRARY_FORCE_HOME === "1";
 const CONCURRENCY = Number(process.env.CONCURRENCY ?? 6);
+// No live site may hold a worker longer than this (five minutes; a usual site takes well under one). Archive runs pace themselves.
+const SITE_LIMIT_MS = Number(process.env.SITE_LIMIT_MS ?? 300_000);
+// A call to the site that gets no answer is given up after this long and tried again, instead of holding the run for good.
+const CALL_LIMIT_MS = Number(process.env.CALL_LIMIT_MS ?? 120_000);
 const DRY = process.env.DRY_RUN === "1";
 const ENDPOINT = process.env.CRAWL_ENDPOINT;
 const SECRET = process.env.CRAWL_SECRET;
@@ -208,7 +212,7 @@ async function crawlWayback(browser, site, st, emit, errors) {
   } finally { await ctx.close().catch(() => {}); }
 }
 
-async function crawlSite(browser, site, st, emitRaw, errors) {
+async function crawlSite(browser, site, st, emitRaw, errors, hold = {}) {
   if (MODE === "wayback") return crawlWayback(browser, site, st, emitRaw, errors);
   const origin = (ALLOW_HTTP ? "http://" : "https://") + site.domain;
   // Unchanged since the last stored snapshot (same design signals and same text): don't store a duplicate.
@@ -220,6 +224,8 @@ async function crawlSite(browser, site, st, emitRaw, errors) {
   const { discover, jobs: planned, known } = await plan(site, st?.latest, st?.pages, origin);
   if (planned && !planned.length) return { skipped: true };
   const ctx = { desktop: null, mobile: null };
+  // The worker closes these when the site runs over its time limit: pending page work then fails and this function unwinds.
+  hold.close = () => Promise.all(Object.values(ctx).map((c) => c?.close().catch(() => {})));
   const pageFor = async (vp) => {
     if (!ctx[vp]) { ctx[vp] = await browser.newContext({ ...VIEWPORTS[vp], deviceScaleFactor: 1, locale: "en-US", reducedMotion: "reduce" }); ctx[vp].page = await ctx[vp].newPage(); }
     return ctx[vp].page;
@@ -294,7 +300,7 @@ async function main() {
     if (DRY) { appendFileSync(`out/${RUN_ID}.tags.jsonl`, JSON.stringify({ ...body, images: { fold: imgs.fold.length, sections: imgs.sections.map((x) => x.length) } }) + "\n"); totals.tagged++; return; }
     for (let attempt = 1; attempt <= 3; attempt++) {
       await gateFor(ENDPOINT)().catch(() => null);   // gate.js: ask the site first
-      const r = await fetch(new URL("library-tag", ENDPOINT), { method: "POST", headers: { "content-type": "application/json", "x-crawl-secret": SECRET }, body: JSON.stringify(body) }).catch(() => null);
+      const r = await fetch(new URL("library-tag", ENDPOINT), { method: "POST", headers: { "content-type": "application/json", "x-crawl-secret": SECRET }, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_LIMIT_MS) }).catch(() => null);
       if (r?.ok) { const j = await r.json().catch(() => ({})); if (j.reused) totals.tag_reused++; else totals.tagged++; return; }
       if (r?.status === 429 && /budget/i.test(await r.text())) { tagBudgetOut = true; console.log("tagging stopped: AI budget exhausted"); return; }
       if (r && r.status >= 400 && r.status < 500 && r.status !== 429) break;
@@ -324,7 +330,11 @@ async function main() {
   const worker = async () => {
     while (next < sites.length) {
       const site = sites[next++];
-      const r = await crawlSite(browser, site, byDomain[site.domain], emit, errors).catch((e) => ({ error: errorCode(e) }));
+      const hold = {}, t0 = Date.now();
+      const work = crawlSite(browser, site, byDomain[site.domain], emit, errors, hold).catch((e) => ({ error: errorCode(e) }));
+      const r = MODE === "wayback" ? await work : await withLimit(work, SITE_LIMIT_MS, { onLimit: () => hold.close?.() });
+      if (r.error === "site_time_limit") errors.site_time_limit = (errors.site_time_limit ?? 0) + 1;
+      console.log(siteLine(site.domain, r, Date.now() - t0));
       if (r.skipped) totals.sites_skipped++; else if (r.error) totals.sites_failed++; else totals.sites_ok++;
     }
   };

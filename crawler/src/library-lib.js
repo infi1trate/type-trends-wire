@@ -160,3 +160,22 @@ export function pickVanguard(sites, state) {
   if (!list || !list.size) return { sites: [], listed: 0 };
   return { sites: sites.filter((s) => list.has(s.domain)), listed: list.size };
 }
+
+/**
+ * Hold one piece of work to a time limit. When it runs over, `onLimit` is called (to close what the work holds open, so it
+ * unwinds) and the caller gets `over`; the work's own late answer is dropped. 2 Dec 2026: an onboarding reading sat for 37
+ * minutes on one site after 84 of 94, with nothing in the log, until it was cancelled by hand.
+ */
+export function withLimit(work, ms, { onLimit = () => {}, over = { error: "site_time_limit" } } = {}) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => { Promise.resolve().then(onLimit).catch(() => {}); resolve(over); }, ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** One log line per site, so a run that stops says where. */
+export function siteLine(domain, r, ms) {
+  const what = r?.skipped ? "skipped" : r?.error ? `failed (${r.error})` : `${r?.snapshots ?? 0} snapshot${r?.snapshots === 1 ? "" : "s"}`;
+  return `site ${domain}: ${what} in ${(ms / 1000).toFixed(1)} s`;
+}
