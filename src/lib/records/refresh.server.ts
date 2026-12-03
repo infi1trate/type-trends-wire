@@ -117,6 +117,8 @@ const stepOf = (what: string) => {
   const kind = what.split(":")[0] ?? what;
   return kind in PAGES ? `page:${kind}` : what;
 };
+/** A finished step is expected to take this much longer next time than it just did. */
+export const LEARN_HEADROOM = 1.15;
 export const estimateOf = (what: string, seed: Partial<Record<string, number>> = {}) => {
   const step = stepOf(what), isPage = step.startsWith("page:");
   // What this server instance has seen is kept per exact key (2 Dec): by kind, a light collection page (0.3 s) reset the estimate
@@ -155,7 +157,8 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
       const r = await within(left(), f());
       const took = now() - t0;
       if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(what, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
-      learned.set(what, took);
+      // A sixth of headroom: a study that took 9.5 s was started again with 9.6 s left, ran 10.2 s and was cut (20 of 64 sweeps on 2–3 Dec).
+      learned.set(what, Math.ceil(took * LEARN_HEADROOM));
       (out.took ??= {})[what] = took;
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
