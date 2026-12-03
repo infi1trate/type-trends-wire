@@ -37,8 +37,11 @@ export const PER_BRAND = {
 export type BrandKind = keyof typeof PER_BRAND;
 /** Whole page models whose inputs change only when a job runs (no stories inside, so a kill never waits on them). */
 export const PAGES = {
-  "data-story": { maxAge: 6 * HOUR, every: 30 * MIN },
-  "data-index": { maxAge: 6 * HOUR, every: 30 * MIN },
+  /** 3 Dec · the studies and their index take 8 to 9 s each to work out (measured in the sweep's `took`, 2 Dec), a whole pass of the
+   *  sweep, and they only move when a library reading lands (a few times a day). Rewritten every half hour they kept the sweep
+   *  permanently behind; every three hours leaves them well inside the six hours a page will serve. */
+  "data-story": { maxAge: 6 * HOUR, every: 3 * HOUR },
+  "data-index": { maxAge: 6 * HOUR, every: 3 * HOUR },
   collections: { maxAge: 6 * HOUR, every: 30 * MIN },
   collection: { maxAge: 6 * HOUR, every: 30 * MIN },
   gallery: { maxAge: 6 * HOUR, every: 30 * MIN },
