@@ -102,12 +102,14 @@ const DEFAULT_DEPS: RefreshDeps = {
 /** Fixed starting estimates (ms) per step, used until this instance has timed the step once. Generous on purpose.
  *  D1b · page models have one bucket per kind (a 9 s data-index no longer makes every page look slow); measured cold on 23 Nov:
  *  brands-index 9.5 s, data-index 9.5 s (it loads the studies' shared input; the data-story pages after it take 0.2 s), digest 3.3 s,
- *  collections 1.9 s, a collection or the gallery under 0.6 s, brand-similar 1.4 s, brand-sector 11 s (the same studies input + 1.6 s). */
+ *  collections 1.9 s, a collection or the gallery under 0.6 s, brand-similar 1.4 s, brand-sector 11 s (the same studies input + 1.6 s).
+ *  3 Dec, at 566 brands: collections 3.4–3.8 s and collection:changed-this-month up to 3.6 s; at 2–3 s each fresh instance started
+ *  them a second short and cut them off (5 of 8 sweeps that morning), so both start at 4.5 s. */
 export const STEP_ESTIMATE_MS: Readonly<Record<string, number>> = {
   metas: 1_500, sites: 1_500, "page-keys": 1_500, "card-chunk": 2_500,
   "site-index": 5_000, signals: 5_000, rebrands: 6_000, "moving-runs": 4_000, "quarter-series": 4_000, "front-tape": 8_000, "front-cards": 6_000, "front-leads": 8_000, "front-first": 4_000, library: 4_000,
   "brand-similar": 4_000, "brand-sector": 12_000, page: 5_000,
-  "page:brands-index": 11_000, "page:data-index": 11_000, "page:data-story": 11_000, "page:digest": 5_000, "page:collections": 3_000, "page:collection": 2_000, "page:gallery": 2_000,
+  "page:brands-index": 11_000, "page:data-index": 11_000, "page:data-story": 11_000, "page:digest": 5_000, "page:collections": 4_500, "page:collection": 4_500, "page:gallery": 2_000,
 };
 const learned = new Map<string, number>();
 export const resetStepEstimates = () => learned.clear();

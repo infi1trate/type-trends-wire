@@ -61,7 +61,7 @@ describe("the full sweep", () => {
     expect(f.calls).toContain("page collection:light:1");
     expect(r.took?.["collection:light:1"]).toBeLessThan(500);
     expect(estimateOf("collection:light:1")).toBeLessThan(500);
-    expect(estimateOf("collection:heavy:1")).toBe(2_000);
+    expect(estimateOf("collection:heavy:1")).toBe(4_500);
   });
   const tiny = { metas: 5, sites: 5, "page-keys": 5, "card-chunk": 5, "site-index": 5, signals: 5, rebrands: 5, "moving-runs": 5, "quarter-series": 5, "brand-similar": 5, "brand-sector": 5, page: 5 };
   it("cuts a slow step off at the deadline and reports timed_out", async () => {
