@@ -55,6 +55,21 @@ describe("a crawl batch (only: captured)", () => {
 });
 
 describe("the full sweep", () => {
+  it("a copy from another build is due but does not jump the queue when there is no room for it (4 Dec: the Studies home blocked every pass after a deploy)", async () => {
+    const now = Date.now(), fresh = new Date(now - 30_000).toISOString();
+    const stored = () => [...Object.keys(SHARED), "brands-index", "data-index"].map(k => ({ key: k, computed_at: fresh }))
+      .concat(SITES.flatMap(x => ["brand-similar", "brand-sector", "brand-card"].map(k => ({ key: `${k}:${x.domain}`, computed_at: fresh }))));
+    // 5 s left, and the Studies home is expected to take 11 s: it is not started, and the pass says there is more to do.
+    const tight = fakes({ metas: async () => stored(), oldBuild: async () => ["data-index"] });
+    const r1 = await refreshRecords({ job: "wire", deadline: now + 5_000, deps: tight.deps });
+    expect(tight.calls).not.toContain("page data-index");
+    expect(r1.timed_out).toBe(true);
+    expect(r1.cut).toEqual([]);
+    // With room, it is rebuilt although it was stored 30 seconds ago; nothing else is due.
+    const roomy = fakes({ metas: async () => stored(), oldBuild: async () => ["data-index"] });
+    await refreshRecords({ job: "wire", deadline: now + 60_000, deps: roomy.deps });
+    expect(roomy.calls.filter(c => c.startsWith("page ") || c.startsWith("shared "))).toEqual(["page data-index"]);
+  });
   describe("a forced sweep handed over as a time (4 Dec: `force` made every record due on every pass, and the mark stood for five days)", () => {
     const all = (at: string) => [...Object.keys(SHARED), "brands-index", "data-index"].map(k => ({ key: k, computed_at: at }))
       .concat(SITES.flatMap(x => ["brand-similar", "brand-sector", "brand-card"].map(k => ({ key: `${k}:${x.domain}`, computed_at: at }))));

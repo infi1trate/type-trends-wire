@@ -196,14 +196,18 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     if (r === TIMED_OUT) { out.timed_out = true; out.errors.push("checks: cut off at the deadline"); return out; }
     [checks, signalsChanged] = r;
   } catch (e) { out.errors.push(`checks: ${short(e)}`); }
-  // W3d-c · a copy from another build that must not outlive it is treated as missing: due and urgent on this pass.
+  // W3d-c · a copy from another build that must not outlive it is due on this pass, whatever its period.
+  // 4 Dec · due, no longer "missing and urgent": the Studies home takes about 10 s at 566 brands, the same as a pass, so after a deploy
+  // it was started first on every pass whatever time was left, cut off, and nothing behind it ran (12:01 and 12:16 pm: "nothing
+  // rewritten"). It keeps its stored time (pages still serve the old copy) and waits, like any step, for a pass with room for it.
+  const rebuild = new Set<string>();
   try {
     // Injected deps (tests) name their own list or none; only the real store reads it.
     const oldBuild = o.deps ? o.deps.oldBuild : DEFAULT_DEPS.oldBuild;
     const r = oldBuild ? await within(left(), oldBuild()) : [];
-    if (r !== TIMED_OUT) for (const k of r) { metas.delete(k); checks.delete(k); }
+    if (r !== TIMED_OUT) for (const k of r) { if (metas.has(k)) rebuild.add(k); checks.delete(k); }
   } catch (e) { out.errors.push(`old-build: ${short(e)}`); }
-  const lookOf = (key: string) => { const at = lastLook(metas.get(key), checks.get(key)); return at ? { key, computed_at: at } : undefined; };
+  const lookOf = (key: string) => { if (rebuild.has(key)) return undefined; const at = lastLook(metas.get(key), checks.get(key)); return at ? { key, computed_at: at } : undefined; };
 
   // D1b · one queue for the shared inputs, the page models and the two per-brand sets, in this order: what is past the age a page
   // will serve (cheapest first, so one slow build cannot keep the rest overdue), then what is merely due (closest to its limit first).
