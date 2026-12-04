@@ -66,3 +66,8 @@ export function writtenByKind(keys: readonly string[]): Record<string, number> {
   return out;
 }
 export const writtenLine = (by: Record<string, number>) => Object.entries(by).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing rewritten";
+
+/** 4 Dec · whether a forced sweep's mark may be cleared. With a count of forced records left: when none is (the pass may still have run
+ *  out of time on ordinary work). Without one (an older caller): only when the sweep finished whole. Never after an error. Pure. */
+export const forcedSweepDone = (s: { timed_out: boolean; errors: readonly string[]; forced_left?: number }): boolean =>
+  !s.errors.length && (s.forced_left !== undefined ? s.forced_left === 0 : !s.timed_out);

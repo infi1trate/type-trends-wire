@@ -10,7 +10,7 @@ import { pagedRows } from "../paged";
 import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, type PageKind, type RecordMeta, type SharedKey } from "./records";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
@@ -137,7 +137,11 @@ function within<T>(ms: number, work: Promise<T>): Promise<T | typeof TIMED_OUT> 
   return Promise.race([work, stop]).finally(() => clearTimeout(timer));
 }
 
-export type RefreshOptions = { job: string; deadline: number; domains?: string[]; force?: boolean; only?: "captured"; now?: () => number; deps?: Partial<RefreshDeps>; estimates?: Partial<Record<string, number>>;
+export type RefreshOptions = { job: string; deadline: number; domains?: string[]; force?: boolean;
+  /** 4 Dec · a forced sweep as a time (ms): everything last looked at before it is due, once. `force: true` made every record due on
+   *  every pass until one pass finished whole, and at 566 brands no pass can (about 70 s of work in 10 to 20 s): from 29 Nov 5:01 am to
+   *  4 Dec every pass was forced, every record was recomputed whenever it was reached, and the mark never cleared. */
+  forceSince?: number; only?: "captured"; now?: () => number; deps?: Partial<RefreshDeps>; estimates?: Partial<Record<string, number>>;
   /** D1c · the record times the pass already read (to decide the sweep was urgent), so they are not read twice. */ metas?: readonly RecordMeta[] | { key: string; computed_at: string }[] };
 /** Rewrite what is due (or forced) until the deadline. `domains`: brands just captured, whose cards are rewritten first.
  *  `only: "captured"`: those cards and nothing else (a crawl batch). */
@@ -238,15 +242,18 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   const ageOf = (it: { meta: Meta }) => (it.meta ? t - Date.parse(it.meta.computed_at) : Infinity);
   const limitOf = (what: string) => maxAgeOf(what.startsWith("brand-") ? brandKey(what as "brand-similar", "~") : what) || 1;
   const overdue = (it: Item) => ageOf(it) >= limitOf(it.what);
-  const isDue = (it: Item) => o.force || due(it.look ? { key: it.what, ...it.look } : undefined, t, null, everyOf(it.what.startsWith("brand-") ? brandKey(it.what as "brand-similar", "~") : it.what));
+  const forcedDue = (it: Item) => o.forceSince !== undefined && (!it.look || !(Date.parse(it.look.computed_at) >= o.forceSince));
+  const isDue = (it: Item) => (o.forceSince !== undefined ? forcedDue(it) : !!o.force) || due(it.look ? { key: it.what, ...it.look } : undefined, t, null, everyOf(it.what.startsWith("brand-") ? brandKey(it.what as "brand-similar", "~") : it.what));
   const order = sweepOrder(items.map(it => ({ what: it.what, brand: it.brand, age: ageOf(it), limit: limitOf(it.what), est: estimateOf(it.what, o.estimates), due: isDue(it) })));
   out.order = order.map(x => x.what);
   for (const x of order) {
     const it = items.find(i => i.what === x.what)!;
     if (!x.due) { out.skipped++; continue; }
     if (overdue(it)) out.overdue_tried.push(it.what);
-    await it.run(isUrgent(x.age, x.limit));
+    const ran = await it.run(isUrgent(x.age, x.limit));
+    if (o.forceSince !== undefined && forcedDue(it) && ran !== true) out.forced_left = (out.forced_left ?? 0) + 1;
   }
+  if (o.forceSince !== undefined) out.forced_left ??= 0;
   // Cards that are missing, dirtied by a newer capture or a changed signals record, or old (by their last look) — most out of date
   // first, until the deadline. D1c · a re-timed signals record is not a change (before, every re-timing dirtied all 300 cards).
   if (!sites) return out;
@@ -281,7 +288,7 @@ export const sweepNote = (job: string, r: Pick<RefreshResult, "written" | "retim
 const MIN_LEFT_MS = 6_000, MIN_LEFT_CAPTURED_MS = 1_000;
 /** The end of a job's call: whatever time the call has left (CALL_BUDGET_MS minus a safety margin, or `limitMs` from `jobStartedAt`
  *  when shorter) goes to records. Never throws. */
-export async function refreshAfterJob(job: string, jobStartedAt: number, o: { domains?: string[]; force?: boolean; only?: "captured"; limitMs?: number; deps?: Partial<RefreshDeps>; metas?: NonNullable<RefreshOptions["metas"]> } = {}): Promise<RefreshResult | null> {
+export async function refreshAfterJob(job: string, jobStartedAt: number, o: { domains?: string[]; force?: boolean; forceSince?: number; only?: "captured"; limitMs?: number; deps?: Partial<RefreshDeps>; metas?: NonNullable<RefreshOptions["metas"]> } = {}): Promise<RefreshResult | null> {
   try {
     const { limitMs, ...rest } = o;
     const deadline = Math.min(jobStartedAt + CALL_BUDGET_MS - 5_000, limitMs !== undefined ? jobStartedAt + limitMs : Infinity);
@@ -291,7 +298,7 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     const r = await refreshRecords({ job, deadline, ...rest });
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }

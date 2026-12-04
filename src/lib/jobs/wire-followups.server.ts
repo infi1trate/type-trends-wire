@@ -10,7 +10,7 @@ export type StepResult = { step: wf.FollowupStep | "marked work"; ms: number; no
 export type WireFollowupsRun = { ran: boolean; why: string; run_id: number | null; first: wf.FollowupStep | null; steps: StepResult[]; ms: number; mode?: "background" | "inline" };
 type Deps = {
   build: (job: string, t0: number, limitMs: number, tailUntil?: number) => Promise<string | null>;
-  sweep: (job: string, start: number, limitMs: number, force?: boolean, metas?: { key: string; computed_at: string }[]) => Promise<{ written: string[]; retimed?: string[]; checked?: string[]; skipped: number; timed_out: boolean; errors: string[] } | null>;
+  sweep: (job: string, start: number, limitMs: number, force?: boolean, metas?: { key: string; computed_at: string }[], forceSince?: number) => Promise<{ written: string[]; retimed?: string[]; checked?: string[]; skipped: number; timed_out: boolean; errors: string[]; forced_left?: number } | null>;
   /** D1c · the stored pages past their limit or passing it before the next pass (with the times read, handed to the sweep). */
   urgent: () => Promise<{ keys: string[]; metas: { key: string; computed_at: string }[] | null }>;
   /** D1b · the story build is on hold (job_hold): it then takes a second or two, so it goes first and the sweep gets the rest. */
@@ -23,7 +23,7 @@ type Deps = {
 };
 const DEPS: Deps = {
   build: async (job, t0, limitMs, tailUntil) => (await import("../stories/build.server")).afterJob(job, t0, { limitMs, ...(tailUntil ? { tailUntil } : {}) }),
-  sweep: async (job, start, limitMs, force, metas) => (await import("../records/refresh.server")).refreshAfterJob(job, start, { limitMs, ...(force ? { force } : {}), ...(metas ? { metas } : {}) }),
+  sweep: async (job, start, limitMs, force, metas, forceSince) => (await import("../records/refresh.server")).refreshAfterJob(job, start, { limitMs, ...(forceSince !== undefined ? { forceSince } : force ? { force } : {}), ...(metas ? { metas } : {}) }),
   urgent: async () => {
     if (underTest()) return { keys: [], metas: null };
     const [{ recordMetas }, { sweepUrgent }] = await Promise.all([import("../records/store.server"), import("../records/records")]);
@@ -85,9 +85,12 @@ export async function beginWireFollowups(db: Admin, o: { now?: () => number; dep
             r.steps.push({ step, ms: clock() - t, note: note ? note.replace(/^wire · /, "") : "skipped: too little time left" });
           } else {
             // Second, the sweep has whatever is left before the pass's end; first, it leaves the build its room.
-            const s = await deps.sweep("wire", t, wf.sweepLimitMs(t0, t, step === order[0], held ? wf.HELD_BUILD_ROOM_MS : wf.BUILD_ROOM_MS, urgent), !!force, urgentRead.metas ?? undefined);
-            // The forced sweep's mark is cleared only when the sweep finished whole; a cut-short one stays marked for the next pass.
-            if (force && s && !s.timed_out && !s.errors.length) { await (await import("./marks.server")).clearMark(force).catch(() => undefined); force = null; }
+            // 4 Dec · the forced sweep is handed over as its mark's time: what was last looked at before it is due once, over as many
+            // passes as it takes (a whole forced sweep no longer fits one pass, and the mark had stood since 29 Nov).
+            const since = force ? Date.parse(force.marked_at) : NaN;
+            const s = await deps.sweep("wire", t, wf.sweepLimitMs(t0, t, step === order[0], held ? wf.HELD_BUILD_ROOM_MS : wf.BUILD_ROOM_MS, urgent), !!force, urgentRead.metas ?? undefined, Number.isFinite(since) ? since : undefined);
+            // The mark is cleared when nothing forced is left (or, without a time, when the sweep finished whole); otherwise it stays for the next pass.
+            if (force && s && wf.forcedSweepDone(s)) { await (await import("./marks.server")).clearMark(force).catch(() => undefined); force = null; }
             const by = s ? wf.writtenByKind(s.written) : {};
             r.steps.push({ step, ms: clock() - t, note: s ? `${wf.writtenLine(by)}${s.retimed?.length ? `, ${s.retimed.length} re-timed` : ""}${s.checked?.length ? `, ${s.checked.length} checked unchanged` : ""}${s.timed_out ? ", rest next pass" : ""}${s.errors.length ? `, ${s.errors.length} errors` : ""}` : "skipped: too little time left", written: by });
           }

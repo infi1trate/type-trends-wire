@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CALLER_LIMIT_MS, FINISH_GRACE_MS, HOST_AFTER_ANSWER_MS, PASS_END_MS, WIRE_FOLLOWUPS_SCHEDULE, WIRE_FOLLOWUP_STEPS, WIRE_STEPS, firstStep, followupsNote, stepOrder, sweepLimitMs, wireFollowupsSlot, writtenByKind, writtenLine } from "./wire-followups";
 import { REVIEW_MINUTES } from "../newsroom/review-pass";
 import { storedAges } from "../records/records";
+import * as wf from "./wire-followups";
 
 afterEach(() => { vi.resetModules(); vi.doUnmock("./runs.server"); });
 
@@ -132,5 +133,19 @@ describe("D1b · a held story build leaves the sweep the pass", () => {
     expect(stepOrder(buildSlot, true)).toEqual(["records sweep", "story build"]);
     expect(sweepLimitMs(0, 1_000, true, HELD_BUILD_ROOM_MS)).toBe(22_000);
     expect(sweepLimitMs(0, 1_000, true, BUILD_ROOM_MS)).toBe(11_000);
+  });
+});
+
+describe("clearing the forced sweep's mark (4 Dec)", () => {
+  it("clears when nothing forced is left, even if the pass ran out of time on ordinary work", () => {
+    expect(wf.forcedSweepDone({ timed_out: true, errors: [], forced_left: 0 })).toBe(true);
+  });
+  it("keeps the mark while forced records are left, and after any error", () => {
+    expect(wf.forcedSweepDone({ timed_out: true, errors: [], forced_left: 3 })).toBe(false);
+    expect(wf.forcedSweepDone({ timed_out: false, errors: ["signals: boom"], forced_left: 0 })).toBe(false);
+  });
+  it("without a count, only a sweep that finished whole clears it (as before)", () => {
+    expect(wf.forcedSweepDone({ timed_out: false, errors: [] })).toBe(true);
+    expect(wf.forcedSweepDone({ timed_out: true, errors: [] })).toBe(false);
   });
 });

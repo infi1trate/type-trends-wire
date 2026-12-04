@@ -2,6 +2,7 @@
 // past the deadline (fake steps, fake clock where the clock matters).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateOf, refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
+import { SHARED } from "./records";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); }, writeRecords: async () => { throw new Error("real store must not be used"); } }));
 
@@ -54,6 +55,43 @@ describe("a crawl batch (only: captured)", () => {
 });
 
 describe("the full sweep", () => {
+  describe("a forced sweep handed over as a time (4 Dec: `force` made every record due on every pass, and the mark stood for five days)", () => {
+    const all = (at: string) => [...Object.keys(SHARED), "brands-index", "data-index"].map(k => ({ key: k, computed_at: at }))
+      .concat(SITES.flatMap(x => ["brand-similar", "brand-sector", "brand-card"].map(k => ({ key: `${k}:${x.domain}`, computed_at: at }))));
+    it("what was last looked at before the mark is due once; what was looked at since is left alone", async () => {
+      const now = Date.now(), before = new Date(now - 30_000).toISOString(), after = new Date(now - 5_000).toISOString(), mark = now - 10_000;
+      // Nothing is due by its own period (stored 30 s ago), so only the mark makes work.
+      const quiet = fakes({ metas: async () => all(before) });
+      const r0 = await refreshRecords({ job: "wire", deadline: now + 60_000, deps: quiet.deps });
+      expect(quiet.calls.filter(c => c.startsWith("shared ") || c.startsWith("page "))).toEqual([]);
+      expect(r0.forced_left).toBeUndefined();
+      const f1 = fakes({ metas: async () => all(before) });
+      const r1 = await refreshRecords({ job: "wire", deadline: now + 60_000, forceSince: mark, deps: f1.deps });
+      expect(f1.calls.filter(c => c.startsWith("shared ")).length).toBe(Object.keys(SHARED).length);
+      expect(f1.calls).toEqual(expect.arrayContaining(["page brands-index", "page data-index", "similar", "sector"]));
+      expect(r1.forced_left).toBe(0);
+      // The next pass, with every record looked at after the mark: nothing is forced, whatever the mark still says.
+      const f2 = fakes({ metas: async () => all(after) });
+      const r2 = await refreshRecords({ job: "wire", deadline: now + 60_000, forceSince: mark, deps: f2.deps });
+      expect(f2.calls.filter(c => c.startsWith("shared ") || c.startsWith("page ") || c === "similar" || c === "sector")).toEqual([]);
+      expect(r2.forced_left).toBe(0);
+    });
+    it("a recorded check after the mark counts as a look (an unchanged record is not recomputed pass after pass)", async () => {
+      const now = Date.now(), before = new Date(now - 30_000).toISOString(), mark = now - 10_000;
+      const checks = new Map([...Object.keys(SHARED), "brands-index", "data-index", "brand-similar", "brand-sector"].map(k => [k, new Date(now - 2_000).toISOString()] as const));
+      const f = fakes({ metas: async () => all(before), checks: async () => new Map(checks) });
+      const r = await refreshRecords({ job: "wire", deadline: now + 60_000, forceSince: mark, deps: f.deps });
+      expect(f.calls.filter(c => c.startsWith("shared ") || c.startsWith("page ") || c === "similar" || c === "sector")).toEqual([]);
+      expect(r.forced_left).toBe(0);
+    });
+    it("says how much of the forced work is left when the pass runs out, so the mark stays", async () => {
+      const now = Date.now(), before = new Date(now - 30_000).toISOString();
+      const f = fakes({ metas: async () => all(before), shared: () => hang(), page: () => hang(), similar: () => hang(), sector: () => hang() });
+      const r = await refreshRecords({ job: "wire", deadline: now + 400, forceSince: now - 10_000, deps: f.deps, estimates: Object.fromEntries([...Object.keys(SHARED), "page", "brand-similar", "brand-sector", "metas", "sites", "page-keys"].map(k => [k, 10])) });
+      expect(r.forced_left).toBeGreaterThan(0);
+      expect(r.timed_out).toBe(true);
+    });
+  });
   it("a light page finishing fast does not shrink the estimate of a heavier page of the same kind", async () => {
     // 2 Dec: collection pages shared one learned estimate, so a 0.3 s page let the slow one start with seconds too few and be cut off.
     const f = fakes({ pageKeys: async () => ["collection:light:1"] });
