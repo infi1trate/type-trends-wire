@@ -62,7 +62,9 @@ describe("the sweep's first pass after a deploy", () => {
     ], "newbld1")).toEqual(["data-index", `data-story:${ICONS_SLUG}`]);
     expect(copiesOfOldBuild([{ key: "data-index", k: null, b: "newbld1" }], "newbld1")).toEqual([]);
   });
-  it("rebuilds an old-build copy first, though it was stored and checked minutes ago", async () => {
+  // 4 Dec · "first" became "when a pass has room": treated as missing and urgent, the 10 s Studies home was started on every pass
+  // whatever time was left, cut off, and blocked the queue behind it (see refresh.test.ts).
+  it("rebuilds an old-build copy, though it was stored and checked minutes ago", async () => {
     const fresh = new Date(Date.now() - 60_000).toISOString(), calls: string[] = [];
     const shared = ["site-index", "signals", "rebrands", "moving-runs", "quarter-series", "front-tape", "front-cards", "front-leads", "front-first", "library"];
     const deps: Partial<RefreshDeps> = {
@@ -74,8 +76,8 @@ describe("the sweep's first pass after a deploy", () => {
       page: async k => { calls.push(k); return {}; },
       oldBuild: async () => [key],
     };
-    const r = await refreshRecords({ job: "wire", deadline: Date.now() + 5_000, deps });
-    expect(calls[0]).toBe(key);
+    const r = await refreshRecords({ job: "wire", deadline: Date.now() + 60_000, deps });
+    expect(calls).toContain(key);
     expect(calls).not.toContain("data-story:who-went-big-first"); // a minute old and not from another build: not due
     expect(r.written).toContain(key);
   });
