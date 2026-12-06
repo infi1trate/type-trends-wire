@@ -8,15 +8,16 @@ type Db = ReturnType<typeof supabaseAnon>;
 type Row = { id: number; domain: string; captured_at: string; src: string | null; h1: string | null; ctas: unknown };
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+/** 6 Dec 2026 · read as id slices side by side (taste/store.server `pagesById`), not as pages one after another: at 2,852 captures in
+ *  the window this read and the surfaces read beside it were three and four requests in a row, each pulling JSON out of a thousand
+ *  measured records, and at 5.5 s on average they were the longest part of the story build's load. Same rows, same order (by id). */
 export async function censusCaptures(db: Db, now: number): Promise<CensusCapture[]> {
-  const rows: Row[] = [], since = new Date(now - CENSUS_DAYS * 864e5).toISOString(), until = new Date(now).toISOString();
-  for (let from = 0; from < 20000; from += 1000) {
-    const { data, error } = await db.from("library_snapshots").select("id,domain,captured_at,src:signals->layout->>headline_source,h1:signals->lexicon->>h1,ctas:signals->lexicon->ctas")
-      .eq("source", "live").eq("page_type", "home").eq("viewport", "desktop").gte("captured_at", since).lte("captured_at", until).order("id").range(from, from + 999);
-    if (error) throw error;
-    rows.push(...((data ?? []) as unknown as Row[]));
-    if (!data || data.length < 1000) break;
-  }
+  const since = new Date(now - CENSUS_DAYS * 864e5).toISOString(), until = new Date(now).toISOString();
+  const { pagesById, idBounds } = await import("./taste/store.server");
+  const q = (cols: string) => db.from("library_snapshots").select(cols).eq("source", "live").eq("page_type", "home").eq("viewport", "desktop").gte("captured_at", since).lte("captured_at", until);
+  const rows = await pagesById<Row>(idBounds(() => q("id")),
+    (lo, hi, from, to) => q("id,domain,captured_at,src:signals->layout->>headline_source,h1:signals->lexicon->>h1,ctas:signals->lexicon->ctas").gte("id", lo).lt("id", hi).order("id").range(from, to) as never,
+    (a, b) => a.id - b.id, 1000);
   return rows.map(r => ({ id: r.id, domain: r.domain, at: r.captured_at, source: r.src ?? null, h1: r.h1 ?? null, ctas: strings(r.ctas) }));
 }
 /** Stored counts whose census story is stored and still published (a count recorded for a story that never landed, or was retired, is not a run). */

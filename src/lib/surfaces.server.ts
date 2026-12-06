@@ -10,13 +10,20 @@ type Row = Omit<SurfaceCapture, "h1" | "body"> & { h1: unknown; body: unknown };
 const font = (v: unknown) => (v && typeof v === "object" && typeof (v as Record<string, unknown>)["family"] === "string" ? v as SurfaceCapture["h1"] : null);
 const toCapture = (r: Row): SurfaceCapture => ({ ...r, run_id: r.run_id != null ? String(r.run_id) : null, h1: font(r.h1), body: font(r.body) });
 
-/** Live desktop captures of the surface pages in the last `days` (one brand, or every brand when `domain` is null). */
+/** Live desktop captures of the surface pages in the last `days` (one brand, or every brand when `domain` is null).
+ *  6 Dec 2026 · the every-brand read (the census: about 3,800 rows in eight days) goes as id slices side by side, as censusCaptures
+ *  does; one brand's read is a few dozen rows and stays one request after another. Same rows, same order (by id). */
 export async function surfaceCaptures(o: { domain?: string | null; pages?: readonly string[]; days?: number; now?: number } = {}): Promise<SurfaceCapture[]> {
-  const db = supabaseAnon(), since = new Date((o.now ?? Date.now()) - (o.days ?? 8) * 864e5).toISOString(), out: SurfaceCapture[] = [];
+  const db = supabaseAnon(), since = new Date((o.now ?? Date.now()) - (o.days ?? 8) * 864e5).toISOString();
+  const q = (cols: string) => db.from("library_snapshots").select(cols).eq("source", "live").eq("viewport", "desktop").in("page_type", [...(o.pages ?? SURFACE_PAGES)]).gte("captured_at", since);
+  if (!o.domain) {
+    const { pagesById, idBounds } = await import("./taste/store.server");
+    const rows = await pagesById<Row & { id: number }>(idBounds(() => q("id")), (lo, hi, from, to) => q(COLS).gte("id", lo).lt("id", hi).order("id").range(from, to) as never, (a, b) => a.id - b.id, 1000);
+    return rows.map(toCapture);
+  }
+  const out: SurfaceCapture[] = [];
   for (let from = 0; from < 40000; from += 1000) {
-    let q = db.from("library_snapshots").select(COLS).eq("source", "live").eq("viewport", "desktop").in("page_type", [...(o.pages ?? SURFACE_PAGES)]).gte("captured_at", since);
-    if (o.domain) q = q.eq("domain", o.domain);
-    const { data, error } = await q.order("id").range(from, from + 999);
+    const { data, error } = await q(COLS).eq("domain", o.domain).order("id").range(from, from + 999);
     if (error) throw error;
     out.push(...((data ?? []) as unknown as Row[]).map(toCapture));
     if (!data || data.length < 1000) break;

@@ -18,7 +18,8 @@ export async function pagesById<T extends {id:number}>(bounds:()=>PromiseLike<{m
   const got=await Promise.all(slices.map(([lo,hi])=>pages((from,to)=>f(lo,hi,from,to),size)));
   return got.flat().sort(order);
 }
-const idBounds=(q:()=>any)=>async()=>{const [a,b]=await Promise.all([q().order("id",{ascending:true}).limit(1),q().order("id",{ascending:false}).limit(1)]);if(a.error||b.error)throw a.error??b.error;return {min:a.data?.[0]?.id??null,max:b.data?.[0]?.id??null};};
+/** The lowest and highest id a filtered query matches (two one-row reads), for `pagesById`. */
+export const idBounds=(q:()=>any)=>async()=>{const [a,b]=await Promise.all([q().order("id",{ascending:true}).limit(1),q().order("id",{ascending:false}).limit(1)]);if(a.error||b.error)throw a.error??b.error;return {min:a.data?.[0]?.id??null,max:b.data?.[0]?.id??null};};
 export const homeSnapshotBounds=(db:ReturnType<typeof supabaseAnon>,live:boolean)=>idBounds(()=>{const q=db.from("library_snapshots").select("id").eq("page_type","home").eq("viewport","desktop");return live?q.eq("source","live"):q;});
 export type TasteSite={domain:string;sector:string;captured_at:string;mode:"library"|"crawl"|"lite"|"rendered"|"image";h1:string|null;body:string|null;traits:string[];bg:string|null;fg:string|null;accent:string|null;palette:string[];theme:string|null;tags:Record<string,unknown>;note?:string};
 export function siteFromSignals(domain:string,sector:string,captured_at:string,signals:unknown,tags:unknown={},mode:TasteSite["mode"]="library"):TasteSite{
