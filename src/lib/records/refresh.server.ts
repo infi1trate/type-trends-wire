@@ -7,7 +7,7 @@
 // estimate does not fit in the time left is skipped (the next sweep picks it up), and a step that starts is still cut off at the
 // deadline, so no call runs past it by more than a timer tick. Card loops check the per-chunk estimate before each chunk.
 import { pagedRows } from "../paged";
-import { CUT_PREFIX, SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
+import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
 export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
@@ -31,8 +31,8 @@ export type RefreshDeps = {
   page: (key: string) => Promise<unknown>;
   /** W3d-c · copies written by another build that go first, as if missing (records.ts `copiesOfOldBuild`); none when unreadable. */
   oldBuild?: () => Promise<string[]>;
-  /** 6 Dec · remember steps cut off at the deadline, so they rest (records.ts `restsAfterCut`). */
-  cut?: (steps: string[]) => Promise<void>;
+  /** 6 Dec · the steps cut off at a deadline lately and when (from the sweep's run rows), so they rest (records.ts `restsAfterCut`). */
+  cuts?: () => Promise<Map<string, string>>;
 };
 const short = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 120);
 
@@ -99,7 +99,7 @@ const DEFAULT_DEPS: RefreshDeps = {
   pageKeys,
   page: pageBody,
   oldBuild: async () => { const [{ oldBuildCopies }, { BUILD }] = await Promise.all([import("./store.server"), import("../build-stamp")]); return oldBuildCopies(BUILD); },
-  cut: async steps => (await import("./store.server")).markCuts(steps),
+  cuts: async () => (await import("./store.server")).recentCuts(),
 };
 
 /** Fixed starting estimates (ms) per step, used until this instance has timed the step once. Generous on purpose.
@@ -193,11 +193,13 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   else if (!await attempt("metas", async () => { metas = new Map((await deps.metas()).map(m => [m.key, m.computed_at])); })) return out;
   const metaOf = (key: string) => (metas.has(key) ? { key, computed_at: metas.get(key)! } : undefined);
   // D1c · the recorded checks (an unreadable list means every record looks due by its own time, as before D1c).
-  let checks = new Map<string, string>(), signalsChanged: string | null = null;
+  let checks = new Map<string, string>(), signalsChanged: string | null = null, cuts = new Map<string, string>();
   try {
-    const r = await within(left(), Promise.all([deps.checks(), deps.signalsChanged().catch(() => null)]));
+    // Injected deps (tests) name their own cuts or none; only the real store reads the run rows. A failed read means no step rests.
+    const cutsOf = o.deps ? o.deps.cuts : DEFAULT_DEPS.cuts;
+    const r = await within(left(), Promise.all([deps.checks(), deps.signalsChanged().catch(() => null), cutsOf ? cutsOf().catch(() => new Map<string, string>()) : new Map<string, string>()]));
     if (r === TIMED_OUT) { out.timed_out = true; out.errors.push("checks: cut off at the deadline"); return out; }
-    [checks, signalsChanged] = r;
+    [checks, signalsChanged, cuts] = r;
   } catch (e) { out.errors.push(`checks: ${short(e)}`); }
   // W3d-c · a copy from another build that must not outlive it is due on this pass, whatever its period.
   // 4 Dec · due, no longer "missing and urgent": the Studies home takes about 10 s at 566 brands, the same as a pass, so after a deploy
@@ -257,7 +259,7 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     const it = items.find(i => i.what === x.what)!;
     if (!x.due) { out.skipped++; continue; }
     // 6 Dec · cut off at a deadline in the last two hours and not finished since: it waits for a pass with room, urgent or not.
-    if (restsAfterCut(checks.get(`${CUT_PREFIX}${it.what}`), it.look?.computed_at, t, left())) {
+    if (restsAfterCut(cuts.get(it.what), it.look?.computed_at, t, left())) {
       out.timed_out = true; out.skipped++; (out.resting ??= []).push(it.what);
       if (o.forceSince !== undefined && forcedDue(it)) out.forced_left = (out.forced_left ?? 0) + 1;
       continue;
@@ -267,11 +269,6 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     if (o.forceSince !== undefined && forcedDue(it) && ran !== true) out.forced_left = (out.forced_left ?? 0) + 1;
   }
   if (o.forceSince !== undefined) out.forced_left ??= 0;
-  // Remember what was cut off on this pass (one small write, given a second and a half; a failure only means the old behaviour).
-  if (out.cut?.length) {
-    const cut = o.deps ? o.deps.cut : DEFAULT_DEPS.cut;
-    if (cut) try { await within(1_500, cut(out.cut)); } catch (e) { out.errors.push(`cut marks: ${short(e)}`); }
-  }
   // Cards that are missing, dirtied by a newer capture or a changed signals record, or old (by their last look) — most out of date
   // first, until the deadline. D1c · a re-timed signals record is not a change (before, every re-timing dirtied all 300 cards).
   if (!sites) return out;

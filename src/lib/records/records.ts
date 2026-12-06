@@ -158,9 +158,9 @@ export const presentRow = <R extends { body: unknown }>(r: R | null | undefined)
 /** 6 Dec · a step that was cut off at a pass's deadline rests: for two hours it is started again only on a pass with this much time
  *  still left when its turn comes. Before, a step past its limit was started first on every pass whatever time was left; when it needed
  *  more than the pass had (the Studies home after a deploy on 4 Dec; brand-sector, cut 6 times in 9 tries on 4–5 Dec) it took the whole
- *  pass each time and nothing behind it ran. The cut is remembered in the check table under `cut:<step>`, so every server instance
- *  knows. A look newer than the cut (the step finished since) ends the rest. Pure. */
-export const CUT_PREFIX = "cut:";
+ *  pass each time and nothing behind it ran. The cuts are read from the sweep's own run rows (job_runs detail.cut), which every pass
+ *  already writes, so every server instance knows; a separate mark written at the end of the cut pass never landed (10:46 am, 6 Dec:
+ *  the step was cut, no error, no row). A look newer than the cut (the step finished since) ends the rest. Pure. */
 export const CUT_REST_MS = 2 * HOUR;
 export const LONG_PASS_MS = 18_000;
 export const restsAfterCut = (cutAt: string | undefined, lookAt: string | undefined, now: number, leftMs: number): boolean => {
@@ -169,4 +169,10 @@ export const restsAfterCut = (cutAt: string | undefined, lookAt: string | undefi
   if (!Number.isFinite(c) || now - c >= CUT_REST_MS) return false;
   if (lookAt && Date.parse(lookAt) >= c) return false;
   return leftMs < LONG_PASS_MS;
+};
+/** The newest cut per step from run rows, newest first (`cut`: the detail's list; anything else counts as none). Pure. */
+export const cutsFromRuns = (rows: readonly { at: string; cut: unknown }[]): Map<string, string> => {
+  const out = new Map<string, string>();
+  for (const r of [...rows].sort((a, b) => b.at.localeCompare(a.at))) for (const k of Array.isArray(r.cut) ? r.cut : []) if (typeof k === "string" && !out.has(k)) out.set(k, r.at);
+  return out;
 };

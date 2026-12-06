@@ -4,7 +4,7 @@ import { pagedRows } from "../paged";
 import { supabaseAnon } from "../mcp/supabase";
 import { memo, memoBy } from "../memo";
 import { STALE_SERVE_MS, within } from "../deadline";
-import { CUT_PREFIX, bodyBytes, isNoneBody, kindOf, maxAgeOf, needsRetime, presentRow, storedBody, usable, type RecordMeta, type RecordRow } from "./records";
+import { CUT_REST_MS, bodyBytes, cutsFromRuns, isNoneBody, kindOf, maxAgeOf, needsRetime, presentRow, storedBody, usable, type RecordMeta, type RecordRow } from "./records";
 import { readerNow } from "../reader-context.server";
 
 /** The row as stored, marker included (the stored/storedBy readers below: a fresh marker is the answer "nothing", not a missing row). */
@@ -130,13 +130,14 @@ export async function writeRecordsCounted(rows: { key: string; body: unknown; so
   return { written: out, retimed: retime.map(r => r.key), checked: checked.map(r => r.key) };
 }
 /** D1c · when the sweep last found each record (or per-brand set) unchanged. Service role (the table is private). */
-/** 6 Dec · remember steps cut off at a pass's deadline (records.ts `restsAfterCut`): one small row each in the private check table. */
-export async function markCuts(steps: string[]): Promise<void> {
-  if (!steps.length) return;
+/** 6 Dec · the steps cut off at a pass's deadline in the last two hours and when (records.ts `restsAfterCut`), read from the sweep's
+ *  run rows: at most a few dozen small rows by the (at, job) index. Service role (the table is private). */
+export async function recentCuts(now = Date.now()): Promise<Map<string, string>> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const at = new Date().toISOString();
-  const { error } = await supabaseAdmin.from("read_record_checks").upsert(steps.map(k => ({ key: `${CUT_PREFIX}${k}`, checked_at: at })), { onConflict: "key" });
-  if (error) throw new Error("read_record_checks cut write failed");
+  const { data, error } = await supabaseAdmin.from("job_runs").select("at,cut:detail->cut").eq("job", "records-refresh").eq("phase", "finish")
+    .gte("at", new Date(now - CUT_REST_MS).toISOString()).order("at", { ascending: false }).limit(60);
+  if (error) throw new Error("job_runs cut read failed");
+  return cutsFromRuns((data ?? []) as unknown as { at: string; cut: unknown }[]);
 }
 export async function recordChecks(): Promise<Map<string, string>> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

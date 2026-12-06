@@ -2,7 +2,7 @@
 // past the deadline (fake steps, fake clock where the clock matters).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateOf, refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
-import { CUT_PREFIX, CUT_REST_MS, LONG_PASS_MS, SHARED, restsAfterCut } from "./records";
+import { CUT_REST_MS, LONG_PASS_MS, SHARED, cutsFromRuns, restsAfterCut } from "./records";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); }, writeRecords: async () => { throw new Error("real store must not be used"); } }));
 
@@ -71,8 +71,8 @@ describe("the full sweep", () => {
       expect(restsAfterCut(cut, undefined, 1_000_000 + CUT_REST_MS, 5_000)).toBe(false);              // the rest is over
     });
     it("on a short pass a recently cut step is left alone, though it is missing, and the rest of the queue runs", async () => {
-      const marks = new Map([[`${CUT_PREFIX}signals`, new Date(now() - 60_000).toISOString()]]);
-      const f = fakes({ metas: async () => stored(), checks: async () => new Map(marks), oldBuild: async () => ["data-index"] });
+      const cuts = new Map([["signals", new Date(now() - 60_000).toISOString()]]);
+      const f = fakes({ metas: async () => stored(), cuts: async () => new Map(cuts), oldBuild: async () => ["data-index"] });
       const r = await refreshRecords({ job: "wire", deadline: now() + 14_000, deps: f.deps });
       expect(f.calls).not.toContain("shared signals");
       expect(r.resting).toEqual(["signals"]);
@@ -81,18 +81,27 @@ describe("the full sweep", () => {
       expect(sweepNote("wire", r)).toContain("1 resting after a cut");
     });
     it("on a pass with room it runs", async () => {
-      const marks = new Map([[`${CUT_PREFIX}signals`, new Date(now() - 60_000).toISOString()]]);
-      const f = fakes({ metas: async () => stored(), checks: async () => new Map(marks) });
+      const cuts = new Map([["signals", new Date(now() - 60_000).toISOString()]]);
+      const f = fakes({ metas: async () => stored(), cuts: async () => new Map(cuts) });
       const r = await refreshRecords({ job: "wire", deadline: now() + 30_000, deps: f.deps });
       expect(f.calls).toContain("shared signals");
       expect(r.resting).toBeUndefined();
     });
-    it("a cut is written down for the next pass", async () => {
-      const cuts: string[][] = [];
-      const f = fakes({ metas: async () => stored(), shared: () => hang(), cut: async steps => { cuts.push(steps); } });
+    it("the cuts come from the sweep's own run rows: the newest per step, lists only", () => {
+      const rows = [
+        { at: "2026-12-06T15:46:12Z", cut: ["collection:changed-this-month:1"] },
+        { at: "2026-12-06T15:16:12Z", cut: [] },
+        { at: "2026-12-06T14:01:27Z", cut: ["brand-sector", "collection:changed-this-month:1"] },
+        { at: "2026-12-06T13:46:10Z", cut: null }, { at: "2026-12-06T13:31:10Z", cut: "brand-sector" }, { at: "2026-12-06T13:16:10Z", cut: [7, "signals"] },
+      ];
+      expect([...cutsFromRuns(rows)]).toEqual([["collection:changed-this-month:1", "2026-12-06T15:46:12Z"], ["brand-sector", "2026-12-06T14:01:27Z"], ["signals", "2026-12-06T13:16:10Z"]]);
+      expect([...cutsFromRuns([...rows].reverse())]).toEqual([...cutsFromRuns(rows)]);
+    });
+    it("a cut is named in the result (the run row carries it to the next pass), and a failed read of the cuts stops nothing", async () => {
+      const f = fakes({ metas: async () => stored(), shared: () => hang(), cuts: async () => { throw new Error("job_runs cut read failed"); } });
       const r = await refreshRecords({ job: "wire", deadline: now() + 300, deps: f.deps, estimates: { metas: 5, sites: 5, "page-keys": 5, signals: 5 } });
       expect(r.cut).toEqual(["signals"]);
-      expect(cuts).toEqual([["signals"]]);
+      expect(r.errors).toEqual([]);
     });
   });
   it("a copy from another build is due but does not jump the queue when there is no room for it (4 Dec: the Studies home blocked every pass after a deploy)", async () => {
