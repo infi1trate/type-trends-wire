@@ -6,6 +6,7 @@ import type { DataInput, EventRow, HistRow, SiteInfo, SnapMeta } from "./series"
 import { MEASURED_EVENT_TYPES } from "../rebrands";
 import type { CropRow } from "../crops";
 import { memo, memoBy } from "../memo";
+import { chunked, pooled } from "../pooled";
 import { panelHistoryRows as historyRows } from "../history.server";
 import { truthEvents, type RawEvent } from "./truth";
 
@@ -18,36 +19,48 @@ async function pages<T>(page: (from: number, to: number) => PromiseLike<{ data: 
 export const HIST = "domain,quarter,captured_at,source,now,snapshot_id,sector,h1_family,body_family,theme,accent,page_bg,whitespace_ratio,hero_media,cta_radius_bucket,css_features,frameworks,webfont,h1_tracking,ai_tags,h1_size_px";
 const paletteOf = (v: unknown) => (Array.isArray(v) ? v : []).map(p => { const r = (p && typeof p === "object" ? p : {}) as Record<string, unknown>; return { hex: typeof r["hex"] === "string" ? r["hex"] : "", share: typeof r["share"] === "number" ? r["share"] : 0 }; }).filter(p => /^#[0-9a-f]{6}$/i.test(p.hex));
 
+/** Snapshot ids per request, and requests at once (until 6 Dec 2026 the chunks were read one after another: one request per 150 history rows, in a row). */
+export const SNAP_CHUNK = 150, SNAP_AT_ONCE = 6;
 async function snapMeta(db: Db, ids: number[]): Promise<SnapMeta[]> {
-  const out: SnapMeta[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    const { data, error } = await db.from("library_snapshots").select("id,sk:signals->skeleton->0,palette:signals->color->palette").in("id", ids.slice(i, i + 150));
+  const parts = await pooled(chunked(ids, SNAP_CHUNK), SNAP_AT_ONCE, async part => {
+    const { data, error } = await db.from("library_snapshots").select("id,sk:signals->skeleton->0,palette:signals->color->palette").in("id", part);
     if (error) throw error;
-    for (const r of (data ?? []) as unknown as { id: number; sk: unknown; palette: unknown }[]) out.push({ id: r.id, skeleton: r.sk != null, palette: paletteOf(r.palette) });
-  }
-  return out;
+    return ((data ?? []) as unknown as { id: number; sk: unknown; palette: unknown }[]).map(r => ({ id: r.id, skeleton: r.sk != null, palette: paletteOf(r.palette) }));
+  });
+  return parts.flat();
 }
+/** How long the last load on this server took, by part (ms), and how much it read: the sweep's run row carries it, so the slow part is
+ *  read from job_runs instead of guessed. */
+export type InputLoad = { at: number; ms: Record<string, number>; rows: Record<string, number> };
+let lastLoad: InputLoad | undefined;
+export const dataInputLoad = (): InputLoad | undefined => lastLoad;
 async function load(): Promise<DataInput> {
-  const db = supabaseAnon();
+  const db = supabaseAnon(), ms: Record<string, number> = {}, t0 = Date.now();
+  const timed = <T>(name: string, p: PromiseLike<T>): Promise<T> => Promise.resolve(p).finally(() => { ms[name] = Date.now() - t0; });
   const { readerRunId } = await import("../real-runs");
   const [sites, history, events, runId, crops, signals, stamps] = await Promise.all([
     pages<SiteInfo>((f, t) => db.from("library_sites").select("domain,name,sector,active").order("domain").range(f, t) as never),
-    historyRows<HistRow>(db, HIST),
-    pages<{ id: number; domain: string; type: string; source: string; effective_at: string | null; detected_at: string | null; snapshot_id: number | null; prev_snapshot_id: number | null; before: unknown; after: unknown }>((f, t) => db.from("library_events").select("id,domain,type,source,effective_at,detected_at,snapshot_id,prev_snapshot_id,before,after").eq("page_type", "home").eq("viewport", "desktop").in("type", [...MEASURED_EVENT_TYPES]).order("id").range(f, t) as never),
+    timed("history", historyRows<HistRow>(db, HIST)),
+    timed("events", pages<{ id: number; domain: string; type: string; source: string; effective_at: string | null; detected_at: string | null; snapshot_id: number | null; prev_snapshot_id: number | null; before: unknown; after: unknown }>((f, t) => db.from("library_events").select("id,domain,type,source,effective_at,detected_at,snapshot_id,prev_snapshot_id,before,after").eq("page_type", "home").eq("viewport", "desktop").in("type", [...MEASURED_EVENT_TYPES]).order("id").range(f, t) as never)),
     readerRunId(db).catch(() => null),
-    import("../read.server").then(m => m.allCrops()).catch(() => [] as CropRow[]),
-    import("../signals.server").then(m => m.latestSignals("all")).catch(() => null),
-    pages<{ domain: string; captured_at: string; source: string }>((f, t) => db.from("library_snapshots").select("domain,captured_at,source").eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never),
+    timed("crops", import("../read.server").then(m => m.allCrops()).catch(() => [] as CropRow[])),
+    timed("signals", import("../signals.server").then(m => m.latestSignals("all")).catch(() => null)),
+    timed("stamps", pages<{ domain: string; captured_at: string; source: string }>((f, t) => db.from("library_snapshots").select("domain,captured_at,source").eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never)),
   ]);
+  const t1 = Date.now(), snapIds = [...new Set(history.map(r => r.snapshot_id).filter((x): x is number => x != null))];
   const [snaps, rebrands] = await Promise.all([
-    snapMeta(db, [...new Set(history.map(r => r.snapshot_id).filter((x): x is number => x != null))]),
-    import("../rebrands.server").then(m => m.readerRebrands()).then(r => r.rows.map(x => ({ id: x.id, domain: x.domain, at: x.confirmed_at, source: x.source }))).catch(() => []),
+    snapMeta(db, snapIds).finally(() => { ms["snaps"] = Date.now() - t1; }),
+    import("../rebrands.server").then(m => m.readerRebrands()).then(r => r.rows.map(x => ({ id: x.id, domain: x.domain, at: x.confirmed_at, source: x.source }))).catch(() => []).finally(() => { ms["rebrands"] = Date.now() - t1; }),
   ]);
+  const t2 = Date.now();
   const raw = events.flatMap(e => { const at = e.effective_at ?? e.detected_at; return at ? [{ id: e.id, domain: e.domain, type: e.type, source: e.source, at, snapshot_id: e.snapshot_id, prev_snapshot_id: e.prev_snapshot_id, before: e.before, after: e.after }] : []; });
   // I3b: a study counts changes of brands tracked now only.
   const tracked = new Set(sites.filter(s => s.active).map(s => s.domain));
   const ev: EventRow[] = await truthful(db, raw.filter(e => tracked.has(e.domain)), sites);
+  const t3 = Date.now();
   const [art, icons] = await Promise.all([museumInput(sites).catch(() => undefined), iconsInput().catch(() => undefined)]);
+  ms["first"] = t1 - t0; ms["truth"] = t3 - t2; ms["art"] = Date.now() - t3; ms["all"] = Date.now() - t0;
+  lastLoad = { at: Date.now(), ms, rows: { sites: sites.length, history: history.length, snaps: snapIds.length, events: events.length, stamps: stamps.length } };
   return { ...(art ? { art } : {}), ...(icons?.length ? { icons } : {}), now: Date.now(), sites, history, snaps, captures: stamps.map(c => ({ domain: c.domain, at: c.captured_at, source: c.source })), events: ev, rebrands, crops, runId: typeof runId === "number" && runId >= 0 ? runId : null,
     headline: (signals?.signals ?? []).filter(s => s.tier === "headline").map(s => ({ key: s.key, name: s.name })) };
 }

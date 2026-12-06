@@ -314,9 +314,11 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     // N4c · a job run row for the sweep (not for tests, which inject deps).
     const run = o.deps ? null : await (await import("../jobs/runs.server")).startRun("records-refresh", { note: job });
     const r = await refreshRecords({ job, deadline, ...rest });
+    // 6 Dec · when this pass loaded the studies' shared input, the run row says how long each part of the load took and how much it read.
+    const input = o.deps ? undefined : await import("../data-stories/data.server").then(m => m.dataInputLoad()).catch(() => undefined);
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows } } : {}) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }
