@@ -82,6 +82,10 @@ export function digestOwed(f: { held: boolean; callsToday: number; unpassedWeeks
 export const TASTE_TRIES = 3;
 /** A taste-refresh start this recent with no finish is still running. */
 export const TASTE_RUNNING_MS = 60_000;
+/** A failed or cut-off try stops counting after this long, so the refresh is tried again later the same day (at most TASTE_TRIES per
+ *  half day). Before, three early failures ended it until the next forecast run a week on: run 18 was started at 4:33, 5:23 and
+ *  6:48 am on Sun 6 Dec, never finished, and nothing tried again. */
+export const TASTE_TRY_COUNTS_MS = 12 * 3_600_000;
 /** Owed a taste refresh: the newest ok forecast run has no finished refresh, fewer than TASTE_TRIES tries failed for it, none running. */
 export function tasteOwed(f: { latestRun: number | null; doneRun: number | null; failedTries: number; runningAgoMs: number | null }): boolean {
   if (f.latestRun == null || (f.doneRun != null && f.doneRun >= f.latestRun)) return false;
@@ -97,8 +101,8 @@ export function tasteFacts(rows: readonly LongRunRow[], latestRun: number | null
   for (const s of mine.filter(r => r.phase === "start")) {
     const f = finishes.get(s.id), run = runOf(s.note), ago = now - Date.parse(s.at);
     if (f?.ok && !isNotRun(f.note) && Number.isFinite(run)) doneRun = Math.max(doneRun ?? run, run);
-    else if (run === latestRun && f && !f.ok) failedTries++;
-    else if (run === latestRun && !f) { if (ago < TASTE_RUNNING_MS) runningAgoMs = runningAgoMs == null ? ago : Math.min(runningAgoMs, ago); else failedTries++; }
+    else if (run === latestRun && f && !f.ok) { if (ago < TASTE_TRY_COUNTS_MS) failedTries++; }
+    else if (run === latestRun && !f) { if (ago < TASTE_RUNNING_MS) runningAgoMs = runningAgoMs == null ? ago : Math.min(runningAgoMs, ago); else if (ago < TASTE_TRY_COUNTS_MS) failedTries++; }
   }
   return { latestRun, doneRun, failedTries, runningAgoMs };
 }

@@ -156,6 +156,16 @@ describe("the taste refresh's home", () => {
     expect(lj.tasteOwed(lj.tasteFacts(notRun, 17, now))).toBe(true);   // a not-run is neither done nor a failed try
     expect(lj.tasteFacts(notRun, 17, now).failedTries).toBe(0);
   });
+  it("a failed or cut-off try counts for half a day, then the refresh is tried again (6 Dec: three early failures ended it for a week)", () => {
+    const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
+    const early = [row(1, "start", "run 18", { at: at(7.5) }), row(2, "start", "run 18", { at: at(6.6) }), row(3, "start", "run 18", { at: at(5.2) })];
+    expect(lj.tasteFacts(early, 18, now).failedTries).toBe(3); expect(lj.tasteOwed(lj.tasteFacts(early, 18, now))).toBe(false);
+    const later = now + 5 * 3_600_000;   // the first try is now 12.5 h old
+    expect(lj.tasteFacts(early, 18, later).failedTries).toBe(2); expect(lj.tasteOwed(lj.tasteFacts(early, 18, later))).toBe(true);
+    const failed = [row(1, "start", "run 18", { at: at(13) }), row(2, "finish", "taste-refresh · run 18 failed: x", { start_id: 1, ok: false, at: at(13) })];
+    expect(lj.tasteFacts(failed, 18, now).failedTries).toBe(0);
+    expect(lj.TASTE_TRY_COUNTS_MS).toBe(12 * 3_600_000);
+  });
   it("a try still running is not started again", () => {
     expect(lj.tasteOwed(lj.tasteFacts([row(1, "start", "run 17", { at: new Date(now - 10_000).toISOString() })], 17, now))).toBe(false);
   });

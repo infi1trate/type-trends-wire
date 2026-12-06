@@ -6,6 +6,7 @@ import { colorTicker, contrast } from "./color";
 import {cached} from "./cache.server";
 import { readerRunId } from "../real-runs";
 import { BRAND_NAME } from "../brand";
+import { chunked, pooled } from "../pooled";
 // size < 1000 for wide JSON scans: each page is one statement under the anonymous role's short statement timeout.
 export async function pages<T>(f:(from:number,to:number)=>PromiseLike<{data:T[]|null;error:unknown}>,size=1000){const rows:T[]=[];for(let n=0;;n+=size){const r=await f(n,n+size-1);if(r.error)throw r.error;rows.push(...r.data??[]);if(!r.data||r.data.length<size)break;}return rows;}
 export const WIDE_PAGE=250;
@@ -29,16 +30,30 @@ export function siteFromSignals(domain:string,sector:string,captured_at:string,s
   for(const word of new Set((fp.h1??"").toLowerCase().match(/[a-z]{3,}/g)??[]))if(!["the","and","for","with","your","you","our"].includes(word))traits.push(`h1_word:${word}`);
   const colors=obj(s['color']);return {domain,sector,captured_at,mode,h1,body,traits:[...new Set(traits)],bg:fp.page_bg,fg:hex(colors['page_fg']??colors['foreground']??colors['text_color']),accent:fp.accent,palette:fp.palette.map(p=>p.hex).filter((x):x is string=>x!==null),theme:fp.theme,tags:valid};
 }
+/** The newest capture of each kept domain: the first row per domain of rows given newest first, in that order. Pure. */
+export function newestPerDomain<T extends {domain:string}>(rows:readonly T[],keep:(domain:string)=>boolean):T[]{
+  const seen=new Set<string>(),out:T[]=[];
+  for(const r of rows)if(keep(r.domain)&&!seen.has(r.domain)){seen.add(r.domain);out.push(r);}
+  return out;
+}
+/** Snapshot ids per request when the whole `signals` comes back (about 5 KB a row), and tag rows per request. */
+export const SIGNALS_CHUNK=100,TAGS_CHUNK=200;
+/** 6 Dec 2026 · until now this read the whole `signals` of EVERY live home capture (7,643 rows, about 41 MB, a page more each week) and
+ *  every tag row (12,368) to keep one capture per active brand (566). It now reads which capture is each brand's newest from three
+ *  small columns, then the signals and tags of those captures only, by id. Same sites, same order. */
 export async function loadTasteSites(){
-  const db=supabaseAnon();const [sites,snaps,tags,latest,extractions]=await Promise.all([
+  const db=supabaseAnon();const [sites,light,latest,extractions]=await Promise.all([
     pages(f=>db.from("library_sites").select("domain,sector").eq("active",true).order("domain").range(f,f+999)),
-    pagesById(homeSnapshotBounds(db,true),(lo,hi,f,t)=>db.from("library_snapshots").select("id,domain,captured_at,signals").eq("source","live").eq("page_type","home").eq("viewport","desktop").gte("id",lo).lt("id",hi).order("id").range(f,t),(a,b)=>b.captured_at.localeCompare(a.captured_at)||b.id-a.id),
-    pages(f=>db.from("library_tags").select("snapshot_id,tags").order("snapshot_id").range(f,f+999)),
+    pagesById(homeSnapshotBounds(db,true),(lo,hi,f,t)=>db.from("library_snapshots").select("id,domain,captured_at").eq("source","live").eq("page_type","home").eq("viewport","desktop").gte("id",lo).lt("id",hi).order("id").range(f,t),(a,b)=>b.captured_at.localeCompare(a.captured_at)||b.id-a.id,1000),
     db.from("crawl_latest").select("id").limit(1),
     pages(f=>db.from("library_ai_extraction_history").select("domain,kind,data,captured_at").eq("kind","pricing").order("captured_at",{ascending:false}).order("domain").range(f,f+999))]);
   if(latest.error)throw latest.error;
-  const sectors=new Map(sites.map(s=>[s.domain,s.sector])),tagMap=new Map(tags.map(t=>[t.snapshot_id,t.tags])),map=new Map<string,TasteSite>();
-  for(const s of snaps)if(sectors.has(s.domain)&&!map.has(s.domain))map.set(s.domain,siteFromSignals(s.domain,sectors.get(s.domain)??"unknown",s.captured_at,s.signals,tagMap.get(s.id)));
+  const sectors=new Map(sites.map(s=>[s.domain,s.sector])),newest=newestPerDomain(light,d=>sectors.has(d)),ids=newest.map(r=>r.id);
+  const [signalRows,tags]=await Promise.all([
+    pooled(chunked(ids,SIGNALS_CHUNK),6,async part=>{const r=await db.from("library_snapshots").select("id,signals").in("id",part);if(r.error)throw r.error;return r.data??[];}),
+    pooled(chunked(ids,TAGS_CHUNK),6,async part=>{const r=await db.from("library_tags").select("snapshot_id,tags").in("snapshot_id",part);if(r.error)throw r.error;return r.data??[];})]);
+  const signalsOf=new Map(signalRows.flat().map(r=>[r.id,r.signals])),tagMap=new Map(tags.flat().map(t=>[t.snapshot_id,t.tags])),map=new Map<string,TasteSite>();
+  for(const s of newest)if(signalsOf.has(s.id))map.set(s.domain,siteFromSignals(s.domain,sectors.get(s.domain)??"unknown",s.captured_at,signalsOf.get(s.id),tagMap.get(s.id)));
   const seen=new Set<string>();for(const e of extractions)if(e.domain&&!seen.has(e.domain)){seen.add(e.domain);const site=map.get(e.domain);if(site)for(const flag of ['has_free_tier','has_trial','has_usage_based','has_ai_addon','ai_credits_model'])if(obj(e.data)[flag]===true)site.traits.push(`pricing:${flag}`);}
   const id=latest.data?.[0]?.id;
   if(id){const crawl=await pages(f=>db.from("crawl_sites").select("domain,type,color,layout,tech,lexicon,crawled_at,index_name").eq("run_id",id).eq("ok",true).order("domain").order("index_name").range(f,f+999));for(const s of crawl)if(!map.has(s.domain))map.set(s.domain,siteFromSignals(s.domain,sectors.get(s.domain)??"unknown",s.crawled_at,{type:s.type,color:s.color,layout:s.layout,tech:s.tech,lexicon:s.lexicon},{},"crawl"));}

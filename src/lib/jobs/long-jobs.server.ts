@@ -50,9 +50,12 @@ export function longDeps(db: Admin): LongDeps {
     facts: async () => {
       const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), weeks = lj.openDigestWeeks(now);
       const [{ writerOwed, writerPassDeps }, { draftsDue }, { callsOn }] = await Promise.all([import("../stories/writer-pass.server"), import("../newsroom/publisher.server"), import("../digest/writer.server")]);
-      const [writer, runs, texts, held, draftsHeld, due, fr] = await Promise.all([
+      const [writer, runs, tasteRuns, texts, held, draftsHeld, due, fr] = await Promise.all([
         writerOwed(writerPassDeps(db as never)).catch(() => false),
         db.from("job_runs").select("id,at,job,phase,start_id,ok,note").in("job", Object.values(lj.LONG_RUN_JOB)).gte("at", new Date(now - 8 * 864e5).toISOString()).order("id", { ascending: false }).limit(300),
+        // 6 Dec · the taste refresh's own rows, read apart: among the 300 newest long-job rows its "done" row fell out of sight after
+        // four or five days, and the same forecast run was refreshed again (run 17: done Mon 30 Nov, started three more times Sat 5 Dec).
+        db.from("job_runs").select("id,at,job,phase,start_id,ok,note").eq("job", lj.LONG_RUN_JOB.taste).gte("at", new Date(now - 8 * 864e5).toISOString()).order("id", { ascending: false }).limit(100),
         weeks.length ? db.from("digest_texts").select("week,passed,created_at,attempts,facts_hash,failures,log").in("week", weeks).order("created_at", { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
         digestHeld(db),
         import("../newsroom/passes.server").then(m => m.isHeld(db as never, "drafts")).catch(() => true),
@@ -66,7 +69,7 @@ export function longDeps(db: Admin): LongDeps {
         writer,
         digest: !runs.error && !texts.error && lj.digestOwed({ held, callsToday: callsOn(metas, day), unpassedWeeks: weeks.filter(w => !(texts.data ?? []).some(t => t.week === w && t.passed)).length, ranToday: digestRows.some(r => r.at.slice(0, 10) === day), lastRunAgoMs: lastDigest ? now - Date.parse(lastDigest.at) : null }),
         drafts: !!due && !draftsHeld,
-        taste: !runs.error && !fr.error && lj.tasteOwed(lj.tasteFacts(rows, tasteRun, now)),
+        taste: !tasteRuns.error && !fr.error && lj.tasteOwed(lj.tasteFacts((tasteRuns.data ?? []) as LongRunRow[], tasteRun, now)),
       };
       return { owed, last: runs.error ? null : lj.lastLongJob(rows), tasteRun };
     },
