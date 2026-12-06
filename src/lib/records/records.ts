@@ -159,8 +159,9 @@ export const presentRow = <R extends { body: unknown }>(r: R | null | undefined)
  *  still left when its turn comes. Before, a step past its limit was started first on every pass whatever time was left; when it needed
  *  more than the pass had (the Studies home after a deploy on 4 Dec; brand-sector, cut 6 times in 9 tries on 4–5 Dec) it took the whole
  *  pass each time and nothing behind it ran. The cuts are read from the sweep's own run rows (job_runs detail.cut), which every pass
- *  already writes, so every server instance knows; a separate mark written at the end of the cut pass never landed (10:46 am, 6 Dec:
- *  the step was cut, no error, no row). A look newer than the cut (the step finished since) ends the rest. Pure. */
+ *  already writes, so every server instance knows and no second write is needed after a deadline. (The first version wrote a
+ *  `cut:<step>` mark instead. It never ran on the live site: its release had not gone out when it was replaced, and the commit that
+ *  replaced it, 41ca833, wrongly says the mark "never landed".) A look newer than the cut (the step finished since) ends the rest. Pure. */
 export const CUT_REST_MS = 2 * HOUR;
 export const LONG_PASS_MS = 18_000;
 export const restsAfterCut = (cutAt: string | undefined, lookAt: string | undefined, now: number, leftMs: number): boolean => {
