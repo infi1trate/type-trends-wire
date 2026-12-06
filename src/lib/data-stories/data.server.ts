@@ -7,6 +7,7 @@ import { MEASURED_EVENT_TYPES } from "../rebrands";
 import type { CropRow } from "../crops";
 import { memo, memoBy } from "../memo";
 import { chunked, pooled } from "../pooled";
+import { MUSEUM_SHOWN } from "../site";
 import { panelHistoryRows as historyRows } from "../history.server";
 import { truthEvents, type RawEvent } from "./truth";
 
@@ -58,7 +59,14 @@ async function load(): Promise<DataInput> {
   const tracked = new Set(sites.filter(s => s.active).map(s => s.domain));
   const ev: EventRow[] = await truthful(db, raw.filter(e => tracked.has(e.domain)), sites);
   const t3 = Date.now();
-  const [art, icons] = await Promise.all([museumInput(sites).catch(() => undefined), iconsInput().catch(() => undefined)]);
+  // 6 Dec · the museum's input is read only while MUSEUM_SHOWN is on, as the icons' is: withheld, no study, index row or view reads it
+  // (registry `withheld` stands before every use), and it was the longest part of this load by far: 11.4 s of 15.0 s at 11:46 am,
+  // nearly all of it `allBrandPalettes` paging through every live home capture (7,643 rows, eight requests in a row, a page more
+  // each week). Before the museum goes on, that read has to be made cheap (art/read.server.ts).
+  const [art, icons] = await Promise.all([
+    MUSEUM_SHOWN ? museumInput(sites).catch(() => undefined).finally(() => { ms["museum"] = Date.now() - t3; }) : undefined,
+    iconsInput().catch(() => undefined).finally(() => { ms["icons"] = Date.now() - t3; }),
+  ]);
   ms["first"] = t1 - t0; ms["truth"] = t3 - t2; ms["art"] = Date.now() - t3; ms["all"] = Date.now() - t0;
   lastLoad = { at: Date.now(), ms, rows: { sites: sites.length, history: history.length, snaps: snapIds.length, events: events.length, stamps: stamps.length } };
   return { ...(art ? { art } : {}), ...(icons?.length ? { icons } : {}), now: Date.now(), sites, history, snaps, captures: stamps.map(c => ({ domain: c.domain, at: c.captured_at, source: c.source })), events: ev, rebrands, crops, runId: typeof runId === "number" && runId >= 0 ? runId : null,

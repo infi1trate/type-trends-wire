@@ -39,7 +39,10 @@ export const brandPalette = memoBy(TTL, async (domain: string): Promise<{ palett
   return p.length ? { palette: p, hero: heroOf(row) } : null;
 }, { key: d => d, max: 400 });
 
-/** Every active brand's newest palette (the study), paged over the live desktop home captures. */
+/** Every active brand's newest palette (the study), paged over the live desktop home captures.
+ *  6 Dec 2026 · this is one request per 1,000 live home captures, in a row: 7,643 rows took about 11 s, and a page is added each week.
+ *  The studies' input no longer calls it while MUSEUM_SHOWN is off (data-stories/data.server.ts). Make it cheap before the museum goes
+ *  on: read the domains in slices side by side, or the newest capture per brand by id. */
 export async function allBrandPalettes(sites: readonly { domain: string; sector: string; active: boolean }[]): Promise<{ domain: string; sector: string; palette: Swatch[]; hero: Hero; accent: string | null }[]> {
   const db = supabaseAnon(), latest = new Map<string, { palette: Swatch[]; hero: Hero; accent: string | null }>();
   for (let f = 0; ; f += 1000) {
