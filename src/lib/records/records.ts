@@ -154,3 +154,19 @@ export const isNoneBody = (b: unknown): boolean => !!b && typeof b === "object" 
 export const storedBody = (b: unknown): unknown => b ?? NONE_BODY;
 /** A row as readers see it: a row holding the marker reads as no row. */
 export const presentRow = <R extends { body: unknown }>(r: R | null | undefined): R | null => (r && !isNoneBody(r.body) ? r : null);
+
+/** 6 Dec · a step that was cut off at a pass's deadline rests: for two hours it is started again only on a pass with this much time
+ *  still left when its turn comes. Before, a step past its limit was started first on every pass whatever time was left; when it needed
+ *  more than the pass had (the Studies home after a deploy on 4 Dec; brand-sector, cut 6 times in 9 tries on 4–5 Dec) it took the whole
+ *  pass each time and nothing behind it ran. The cut is remembered in the check table under `cut:<step>`, so every server instance
+ *  knows. A look newer than the cut (the step finished since) ends the rest. Pure. */
+export const CUT_PREFIX = "cut:";
+export const CUT_REST_MS = 2 * HOUR;
+export const LONG_PASS_MS = 18_000;
+export const restsAfterCut = (cutAt: string | undefined, lookAt: string | undefined, now: number, leftMs: number): boolean => {
+  if (!cutAt) return false;
+  const c = Date.parse(cutAt);
+  if (!Number.isFinite(c) || now - c >= CUT_REST_MS) return false;
+  if (lookAt && Date.parse(lookAt) >= c) return false;
+  return leftMs < LONG_PASS_MS;
+};

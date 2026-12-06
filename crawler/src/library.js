@@ -23,7 +23,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs"
 import { VIEWPORTS, UA, makePoster, robotsOk, openPage, analyzePage, evalSettled, errorCode } from "./core.js";
 import { extractLibraryExtras } from "./extract-library.js";
 import { extractStructure } from "./extract-structure.js";
-import { parseLibrary, discoverPages, choosePages, htmlHash, contentHash, signalsHash, pickCaptures, parseSlice, inSlice, pickVanguard, withLimit, siteLine } from "./library-lib.js";
+import { parseLibrary, discoverPages, choosePages, htmlHash, contentHash, signalsHash, pickCaptures, parseSlice, inSlice, pickVanguard, withLimit, siteLine, browserPool } from "./library-lib.js";
 import sharp from "sharp";
 import { encodeThumb, captureBody, makeThumbSender } from "./thumbs.js";
 import { captureCrops, capturePageTop, makeCropSender } from "./crops.js";
@@ -288,7 +288,8 @@ async function main() {
   if (DRY) mkdirSync("out", { recursive: true });
   if (THUMBS) thumbs = makeThumbSender({ endpoint: ENDPOINT, secret: SECRET, dry: DRY, runId: RUN_ID });
   if (CROPS) crops = makeCropSender({ endpoint: ENDPOINT, secret: SECRET, dry: DRY, runId: RUN_ID });
-  const browser = await chromium.launch({ args: ["--disable-dev-shm-usage"] });
+  // A fresh browser every BROWSER_EVERY sites (memory grows over a long run), and at once when the current one has died.
+  const browsers = browserPool(() => chromium.launch({ args: ["--disable-dev-shm-usage"] }), Number(process.env.BROWSER_EVERY ?? 100));
   let buffer = [], bufBytes = 0;
   const totals = { snapshots: 0, unchanged: 0, events: 0, sites_ok: 0, sites_failed: 0, sites_skipped: 0, tagged: 0, tag_reused: 0, tag_failed: 0 };
   const errors = {};
@@ -331,7 +332,8 @@ async function main() {
     while (next < sites.length) {
       const site = sites[next++];
       const hold = {}, t0 = Date.now();
-      const work = crawlSite(browser, site, byDomain[site.domain], emit, errors, hold).catch((e) => ({ error: errorCode(e) }));
+      const browser = await browsers.take();
+      const work = crawlSite(browser, site, byDomain[site.domain], emit, errors, hold).catch((e) => ({ error: errorCode(e) })).finally(() => browsers.give(browser));
       const r = MODE === "wayback" ? await work : await withLimit(work, SITE_LIMIT_MS, { onLimit: () => hold.close?.() });
       if (r.error === "site_time_limit") errors.site_time_limit = (errors.site_time_limit ?? 0) + 1;
       console.log(siteLine(site.domain, r, Date.now() - t0));
@@ -344,7 +346,8 @@ async function main() {
   await flush().catch((e) => { flushError = e; });
   if (thumbs) await thumbs.flush().catch((e) => { flushError ??= e; });
   if (crops) await crops.flush().catch((e) => { flushError ??= e; });
-  await browser.close();
+  await browsers.closeAll();
+  if (browsers.launches() > 1) console.log(`browsers used: ${browsers.launches()}`);
   if (flushError) throw flushError;
   const summary = { run_id: RUN_ID, mode: MODE, ...(SLICE ? { slice: `${SLICE.i}/${SLICE.n}` } : {}), ...(VANGUARD ? { vanguard: { listed: vanguardListed, crawled: sites.length } } : {}), sites: sites.length, ...totals, ...(thumbs ? { thumbs: thumbs.totals } : {}), ...(crops ? { crops: crops.totals } : {}), errors };
   if (DRY) writeFileSync(`out/${RUN_ID}.summary.json`, JSON.stringify(summary, null, 2));

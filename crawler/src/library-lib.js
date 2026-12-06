@@ -179,3 +179,39 @@ export function siteLine(domain, r, ms) {
   const what = r?.skipped ? "skipped" : r?.error ? `failed (${r.error})` : `${r?.snapshots ?? 0} snapshot${r?.snapshots === 1 ? "" : "s"}`;
   return `site ${domain}: ${what} in ${(ms / 1000).toFixed(1)} s`;
 }
+
+/**
+ * Browsers for a long run, one at a time: a fresh one after every `every` sites, and at once when the current one is gone.
+ * 5 Dec 2026: the Saturday full run (747 seeds, one browser for the whole run) lost its runner after 71 minutes with no log, the
+ * second long run to die that week; on 3 Dec the browser closed and all 53 sites still to read failed in 0.0 s each.
+ * `take()` hands out the current browser for one site; `give(b)` hands it back. A retired browser is closed when its last site is
+ * done. `launch` is injected so a test can count.
+ */
+export function browserPool(launch, every = 100) {
+  let cur = null, used = 0, launching = null, launches = 0;
+  const busy = new Map();
+  const alive = (b) => !!b && (typeof b.isConnected !== "function" || b.isConnected());
+  const closeIfIdle = (b) => { if ((busy.get(b) ?? 0) <= 0) { busy.delete(b); return Promise.resolve(b.close()).catch(() => {}); } return Promise.resolve(); };
+  async function fresh() {
+    const old = cur;
+    cur = await launch(); used = 0; launches++;
+    busy.set(cur, 0);
+    if (old) void closeIfIdle(old);
+  }
+  return {
+    async take() {
+      while (!alive(cur) || used >= every) {
+        launching ??= fresh().finally(() => { launching = null; });
+        await launching;
+      }
+      used++; busy.set(cur, (busy.get(cur) ?? 0) + 1);
+      return cur;
+    },
+    give(b) {
+      busy.set(b, (busy.get(b) ?? 1) - 1);
+      if (b !== cur) void closeIfIdle(b);
+    },
+    launches: () => launches,
+    async closeAll() { const all = [...busy.keys()]; busy.clear(); cur = null; await Promise.all(all.map((b) => Promise.resolve(b.close()).catch(() => {}))); },
+  };
+}

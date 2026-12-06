@@ -2,7 +2,7 @@
 // past the deadline (fake steps, fake clock where the clock matters).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateOf, refreshRecords, resetStepEstimates, sweepNote, type RefreshDeps } from "./refresh.server";
-import { SHARED } from "./records";
+import { CUT_PREFIX, CUT_REST_MS, LONG_PASS_MS, SHARED, restsAfterCut } from "./records";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); }, writeRecords: async () => { throw new Error("real store must not be used"); } }));
 
@@ -55,6 +55,46 @@ describe("a crawl batch (only: captured)", () => {
 });
 
 describe("the full sweep", () => {
+  describe("a step cut off at a deadline rests until a pass has room (6 Dec: brand-sector and the Studies home took whole passes, again and again)", () => {
+    const now = () => Date.now();
+    const fresh = () => new Date(now() - 30_000).toISOString();
+    // Everything stored half a minute ago except the signals record, which is missing: due and urgent.
+    const stored = () => [...Object.keys(SHARED).filter(k => k !== "signals"), "brands-index", "data-index"].map(k => ({ key: k, computed_at: fresh() }))
+      .concat(SITES.flatMap(x => ["brand-similar", "brand-sector", "brand-card"].map(k => ({ key: `${k}:${x.domain}`, computed_at: fresh() }))));
+    it("the rule", () => {
+      const cut = new Date(1_000_000).toISOString();
+      expect(restsAfterCut(undefined, undefined, 1_000_000, 5_000)).toBe(false);                      // never cut
+      expect(restsAfterCut(cut, undefined, 1_000_000 + 60_000, 5_000)).toBe(true);                    // cut a minute ago, a short pass
+      expect(restsAfterCut(cut, undefined, 1_000_000 + 60_000, LONG_PASS_MS)).toBe(false);            // a pass with room
+      expect(restsAfterCut(cut, new Date(1_000_500).toISOString(), 1_000_000 + 60_000, 5_000)).toBe(false); // finished since the cut
+      expect(restsAfterCut(cut, new Date(999_000).toISOString(), 1_000_000 + 60_000, 5_000)).toBe(true);    // looked at before the cut only
+      expect(restsAfterCut(cut, undefined, 1_000_000 + CUT_REST_MS, 5_000)).toBe(false);              // the rest is over
+    });
+    it("on a short pass a recently cut step is left alone, though it is missing, and the rest of the queue runs", async () => {
+      const marks = new Map([[`${CUT_PREFIX}signals`, new Date(now() - 60_000).toISOString()]]);
+      const f = fakes({ metas: async () => stored(), checks: async () => new Map(marks), oldBuild: async () => ["data-index"] });
+      const r = await refreshRecords({ job: "wire", deadline: now() + 14_000, deps: f.deps });
+      expect(f.calls).not.toContain("shared signals");
+      expect(r.resting).toEqual(["signals"]);
+      expect(r.timed_out).toBe(true);
+      expect(f.calls).toContain("page data-index");   // 14 s left: the 11 s Studies home behind it still gets its turn
+      expect(sweepNote("wire", r)).toContain("1 resting after a cut");
+    });
+    it("on a pass with room it runs", async () => {
+      const marks = new Map([[`${CUT_PREFIX}signals`, new Date(now() - 60_000).toISOString()]]);
+      const f = fakes({ metas: async () => stored(), checks: async () => new Map(marks) });
+      const r = await refreshRecords({ job: "wire", deadline: now() + 30_000, deps: f.deps });
+      expect(f.calls).toContain("shared signals");
+      expect(r.resting).toBeUndefined();
+    });
+    it("a cut is written down for the next pass", async () => {
+      const cuts: string[][] = [];
+      const f = fakes({ metas: async () => stored(), shared: () => hang(), cut: async steps => { cuts.push(steps); } });
+      const r = await refreshRecords({ job: "wire", deadline: now() + 300, deps: f.deps, estimates: { metas: 5, sites: 5, "page-keys": 5, signals: 5 } });
+      expect(r.cut).toEqual(["signals"]);
+      expect(cuts).toEqual([["signals"]]);
+    });
+  });
   it("a copy from another build is due but does not jump the queue when there is no room for it (4 Dec: the Studies home blocked every pass after a deploy)", async () => {
     const now = Date.now(), fresh = new Date(now - 30_000).toISOString();
     const stored = () => [...Object.keys(SHARED), "brands-index", "data-index"].map(k => ({ key: k, computed_at: fresh }))

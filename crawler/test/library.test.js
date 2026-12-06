@@ -203,3 +203,35 @@ test("a site that runs over its time limit is given up, what it holds is closed,
   assert.equal(siteLine("b.com", { skipped: true }, 40), "site b.com: skipped in 0.0 s");
   assert.equal(siteLine("c.com", { error: "site_time_limit" }, 300_000), "site c.com: failed (site_time_limit) in 300.0 s");
 });
+
+test("a long run gets a fresh browser every N sites and at once when the browser is gone; old ones close when their last site is done", async () => {
+  const { browserPool } = await import("../src/library-lib.js");
+  const made = [];
+  const launch = async () => { const b = { id: made.length, connected: true, closed: false, isConnected() { return this.connected; }, async close() { this.closed = true; this.connected = false; } }; made.push(b); return b; };
+  const pool = browserPool(launch, 3);
+  const a1 = await pool.take(), a2 = await pool.take(), a3 = await pool.take();
+  assert.equal(made.length, 1);
+  assert.ok(a1 === a2 && a2 === a3);
+  // The fourth site gets a second browser; the first stays open while its three sites are still running.
+  const b1 = await pool.take();
+  assert.equal(made.length, 2);
+  assert.equal(b1.id, 1);
+  assert.equal(made[0].closed, false);
+  pool.give(a1); pool.give(a2);
+  assert.equal(made[0].closed, false);
+  pool.give(a3);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(made[0].closed, true);
+  // The browser dies: the next site gets a new one at once, without waiting for N.
+  made[1].connected = false;
+  const c1 = await pool.take();
+  assert.equal(c1.id, 2);
+  // Six workers asking at the same moment share one launch.
+  made[2].connected = false;
+  const six = await Promise.all(Array.from({ length: 3 }, () => pool.take()));
+  assert.equal(made.length, 4);
+  assert.ok(six.every((b) => b.id === 3));
+  assert.equal(pool.launches(), 4);
+  await pool.closeAll();
+  assert.ok(made.every((b) => b.closed || !b.connected));
+});
