@@ -1,2 +1,3 @@
 - Font licensing (incl. proprietary brand-face rules) lives only in `fonts.ts`; ranking eligibility (min sites, scope fallback) only in `eligibility.ts`, so MCP, console and refresh agree.
 - LITE fails closed without address-pinned sockets (workerd, or a transport that skips the pinned lookup) and queues the URL; never add an unpinned fallback.
+- Taste counting stays pure in `payloads.ts` (stepped so the server can yield between steps and book each step to its own detail.ms); `payloads.reference.ts` is the 0160251 counting kept only so a test proves every row is unchanged, and stage/momentum use `forecastStage` because the bootstrap never affects them.

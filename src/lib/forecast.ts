@@ -98,6 +98,16 @@ export function forecastSeries(points: SeriesPoint[], scope: string, horizons = 
     fitted: Array.from({ length: last + 1 + Math.max(...horizons) }, (_, t) => ({ quarter: qLabel(origin + t), value: clamp01(predict(win.model, win.params, t)) })) };
 }
 
+/** forecastSeries' status, stage and momentum without the bootstrap intervals (they never depend on it); same fit, same numbers. */
+export function forecastStage(points: SeriesPoint[], scope: string): { status: "ok"; stage: Stage; momentum: number } | { status: "insufficient_data" } {
+  const use = usablePoints(points, scope);
+  if (use.length < THRESHOLDS.minQuarters) return { status: "insufficient_data" };
+  const origin = qIndex(use[0]!.quarter), x = use.map(p => qIndex(p.quarter) - origin), y = use.map(p => p.share), w = use.map(p => p.denom), n = x.length, meanW = w.reduce((a, b) => a + b, 0) / n;
+  const lp = fitLogistic(x, y, w), ln = fitLinear(x, y, w);
+  const win = modelScore(wsse("logistic", lp, x, y, w), n, 3, meanW) < modelScore(wsse("linear", ln, x, y, w), n, 2, meanW) ? { model: "logistic" as const, params: lp } : { model: "linear" as const, params: ln };
+  return { status: "ok", momentum: slope(win.model, win.params, x[n - 1]!) * 100, stage: classifyStage(win.model, win.params, x, y[n - 1]!) };
+}
+
 export type Backtest = { status: "ok"; cutoff: string; train: number; test: number; mae_pts: number; hit_rate: number; predictions: { quarter: string; predicted: number; actual: number }[] } | { status: "insufficient_data"; cutoff: string };
 export function backtestSeries(points: SeriesPoint[], scope: string, cutoff = "2025Q2"): Backtest {
   const use = usablePoints(points, scope), c = qIndex(cutoff), train = use.filter(p => qIndex(p.quarter) <= c), test = use.filter(p => qIndex(p.quarter) > c);
