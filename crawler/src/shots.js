@@ -29,9 +29,17 @@ for (const s of shots) {
     await page.evaluate(() => document.fonts.ready).catch(() => null);
     await page.waitForTimeout(700);
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
-    const clip = { x: 0, y: 0, width, height: Math.min(h, Number(s.max) || 6000) };
-    await page.screenshot({ path: `${out}/${s.id}.jpg`, type: "jpeg", quality: 90, fullPage: true, clip, animations: "disabled", caret: "hide" });
-    console.log(`${s.id}: ${res?.status()} ${width}×${clip.height} of ${h} at ${scale}x`);
+    // "scroll": a picture of the window itself after scrolling that far down, the way a reader sees a page mid-scroll (what sticks, what leaves).
+    const scroll = Math.max(0, Number(s.scroll) || 0);
+    if (scroll > 0) {
+      await page.evaluate(y => window.scrollTo(0, y), scroll); await page.waitForTimeout(500);
+      await page.screenshot({ path: `${out}/${s.id}.jpg`, type: "jpeg", quality: 90, animations: "disabled", caret: "hide" });
+      console.log(`${s.id}: ${res?.status()} ${width} wide, the window at ${scroll} of ${h} at ${scale}x`);
+    } else {
+      const clip = { x: 0, y: 0, width, height: Math.min(h, Number(s.max) || 6000) };
+      await page.screenshot({ path: `${out}/${s.id}.jpg`, type: "jpeg", quality: 90, fullPage: true, clip, animations: "disabled", caret: "hide" });
+      console.log(`${s.id}: ${res?.status()} ${width}×${clip.height} of ${h} at ${scale}x`);
+    }
     taken++;
   } catch (e) { console.log(`${s.id}: failed (${e instanceof Error ? e.message.split("\n")[0] : "error"})`); }
   finally { await ctx.close().catch(() => null); }
