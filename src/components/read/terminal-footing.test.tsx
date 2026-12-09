@@ -5,7 +5,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { SECTIONS, keyView, resolveKey, stepTab } from "@/lib/ia";
 import { renderInRouter } from "@/test/router-harness";
 import { TabRow } from "@/components/terminal/Chrome";
-import { TerminalHeader } from "./ShellHeader";
+import { TerminalHeader, tuckTop } from "./ShellHeader";
 import { ReadShell } from "./ReadShell";
 
 const src = (p: string) => readFileSync(p, "utf8");
@@ -68,6 +68,15 @@ describe("Terminal footing", () => {
     expect(terminal.indexOf("Skip to the panel")).toBeLessThan(terminal.indexOf("<TerminalHeader"));
     expect(terminal).toContain("md:h-dvh md:overflow-hidden");
     expect(terminal).toContain("md:overflow-y-auto");
+  });
+  it("the sticky block tucks the wordmark band away: only the row under it stays on a scrolled phone", () => {
+    expect(tuckTop(125)).toBe("-125px");
+    expect(tuckTop(88.4)).toBe("-88px");
+    expect(tuckTop(0)).toBe("0px");
+    expect(tuckTop(-3)).toBe("0px");
+    const terminal = src("src/routes/terminal.tsx");
+    expect(terminal).toContain("stick = useMastheadTuck()");
+    expect(terminal).toContain('<div ref={stick} className="sticky top-0 z-30 shrink-0">');
   });
   it("keeps F1–F7, mode, tab, console and glossary key targets", () => {
     for (const s of SECTIONS) expect(keyView(resolveKey(s.key)!)).toBe(s.terminal);

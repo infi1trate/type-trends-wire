@@ -2,7 +2,7 @@ import { line as voiced, say as sayState } from "@/lib/voice";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { TabRow, Ticker } from "@/components/terminal/Chrome";
-import { TerminalHeader } from "@/components/read/ShellHeader";
+import { TerminalHeader, useMastheadTuck } from "@/components/read/ShellHeader";
 import { showingText } from "@/lib/sector-lens";
 import { TypeIndex } from "@/components/terminal/TypeIndex";
 import { Overview } from "@/components/terminal/Views";
@@ -130,11 +130,11 @@ function Terminal() {
     return () => window.removeEventListener("keydown", h);
   }, [view, setPanel, setOverlay, openConsole, mode, overlay]);
 
-  const section = sectionOf(view);
+  const section = sectionOf(view), stick = useMastheadTuck();
   return (
     <div className="flex min-h-dvh flex-col bg-void md:h-dvh md:overflow-hidden">
       <a href="#tk-main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-void focus:p-3">Skip to the panel</a>
-      <div className="sticky top-0 z-30 shrink-0">
+      <div ref={stick} className="sticky top-0 z-30 shrink-0">
         <TerminalHeader active={view} onSelect={setPanel} onGlossary={() => setOverlay("glossary")} />
         <TabRow active={view} onSelect={setPanel} onKeys={() => setOverlay("glossary")} />
         <span className="sr-only" aria-live="polite" aria-atomic="true">{showingText(sector)}</span>

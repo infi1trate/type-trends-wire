@@ -161,6 +161,24 @@ export function ShellHeader({ barActive, sector, setSector, open, setOpen, openG
       </header>
   );
 }
+/** Where a sticky block that begins with the masthead should stick: the masthead's own height above the top edge, so the wordmark band
+ *  scrolls away and the row under it (Sector, the switch, Menu) is what stays. Read's header is not sticky at all; on a phone a whole
+ *  sticky header took about a third of the screen. */
+export const tuckTop = (mastheadHeight: number) => `${-Math.max(0, Math.round(mastheadHeight))}px`;
+/** Keeps a sticky block tucked by its masthead's height as that height changes (fonts, width, the freshness line wrapping). */
+export function useMastheadTuck() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current, mast = el?.querySelector<HTMLElement>(".masthead");
+    if (!el || !mast) return;
+    const set = () => { el.style.top = tuckTop(mast.offsetHeight); };
+    set();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(set);
+    ro?.observe(mast); window.addEventListener("resize", set);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", set); };
+  }, []);
+  return ref;
+}
 /** The wrapper scopes only the header to Read's light tokens; panels remain dark. */
 export function TerminalHeader({ active, onSelect, onGlossary }: { active: ViewId; onSelect: (v: ViewId) => void; onGlossary: () => void }) {
   const [open, setOpen] = useState(false), [sector, setSector] = useSectorLens();
