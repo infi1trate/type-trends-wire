@@ -1470,3 +1470,24 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 .digest .brand-tile-chips .ledger-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chosen tab on /brands carries one line under the whole label: an underline on a flex link broke at the gap before the count. (Unlayered: it replaces the underline utilities.) */
 .digest .quiet-tabs a[aria-current="page"] { text-decoration: none; box-shadow: inset 0 calc(-1 * var(--sys-rule-strong)) 0 var(--sys-color-highlight); padding-bottom: var(--sys-space-1); }
+
+/* Terminal footing: Read's header rules remain untouched; only this light-scoped wrapper differs. */
+.digest.terminal-shell { min-height: 0; }
+/* Expand the mark's hit box without moving its drawing or changing the masthead height. */
+.terminal-shell .masthead > a { min-height: var(--tk-layout-tap); margin-block: calc((var(--sys-elevation-nameplateCompact) - var(--tk-layout-tap)) / 2); }
+.terminal-shell .shell-terminal-section { position: relative; }
+.terminal-shell .shell-key-hint { display: none; }
+.terminal-shell .shell-nav :is(a, button, select) { min-height: var(--tk-layout-tap); }
+@media (min-width: 1024px) {
+  .terminal-shell .shell-sections > ul { overflow: visible; }
+  .terminal-shell .shell-key-hint { display: inline; position: absolute; right: calc(100% + 2px); font-family: var(--sys-text-code-family); font-size: calc(var(--sys-text-kicker-size) * .55); letter-spacing: 0; font-weight: 400; color: var(--sys-color-ink-muted); }
+}
+@media (min-width: 768px) { .digest.terminal-shell #shell-sheet .shell-switch { display: none; } }
+/* The router's mode transition keeps the named header still and fades only the surface beneath it. */
+html:active-view-transition-type(mode)::view-transition-group(shell-top) { animation: none; }
+html:active-view-transition-type(mode)::view-transition-old(shell-top),
+html:active-view-transition-type(mode)::view-transition-new(shell-top) { animation: none; mix-blend-mode: normal; }
+html:active-view-transition-type(mode)::view-transition-old(root) { animation: slug-fade-in 150ms linear reverse both; }
+html:active-view-transition-type(mode)::view-transition-new(root) { animation: slug-fade-in 150ms linear both; }
+html:active-view-transition-type(mode)::view-transition-old(ed-main) { animation: slug-fade-in 150ms linear reverse both; }
+html:active-view-transition-type(mode)::view-transition-new(ed-main) { animation: slug-fade-in 150ms linear both; }

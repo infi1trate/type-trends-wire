@@ -52,7 +52,21 @@ export function useModeToggle() {
   const go = useCallback(() => {
     const obj = objectOf(loc.pathname), data = isDataView(loc.pathname, loc.search);
     if (obj && !data) { try { sessionStorage.setItem(scrollKey(loc.pathname), String(Math.round(window.scrollY))); } catch { /* private mode: the way back opens at the top */ } }
-    void router.navigate({ href }).then(() => { if (obj && data) restoreReadScroll(loc.pathname); });
+    // Own this one transition so a rapid second switch can skip it without an unhandled ready rejection.
+    const motion = typeof document.startViewTransition === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const navigate = () => router.navigate({ href, viewTransition: false });
+    const transition = motion ? document.startViewTransition({ update: navigate, types: ["mode"] }) : null;
+    if (transition) { void transition.ready.catch(() => {}); void transition.finished.catch(() => {}); }
+    void (transition ? transition.updateCallbackDone : navigate()).then(() => {
+      if (obj && data) restoreReadScroll(loc.pathname);
+      requestAnimationFrame(() => {
+        const current = [...document.querySelectorAll<HTMLElement>('.shell-switch [aria-current="page"]')].find(a => a.getClientRects().length > 0);
+        if (current) { current.focus({ preventScroll: true }); return; }
+        // On phones the switch lives in the disclosure; open it before returning focus.
+        document.querySelector<HTMLButtonElement>('.shell-menu[aria-expanded="false"]')?.click();
+        requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('.shell-switch [aria-current="page"]')].find(a => a.getClientRects().length > 0)?.focus({ preventScroll: true }));
+      });
+    });
   }, [router, href, loc.pathname, loc.search]);
   return { href, go };
 }

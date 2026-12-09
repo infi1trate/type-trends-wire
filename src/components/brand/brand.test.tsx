@@ -55,10 +55,10 @@ describe("the mark", () => {
     expect(markSvg(40, "paper")).not.toContain("<rect");
   });
   it("the elevated shell, footer and terminal use the black drawing on paper; the s monogram comes from the kit's s", () => {
-    expect(readFileSync("src/components/read/ReadShell.tsx", "utf8")).toMatch(/<Nameplate today=\{today\}/);
+    expect(readFileSync("src/components/read/ShellHeader.tsx", "utf8")).toMatch(/<Nameplate today=\{today\}/);
     expect(readFileSync("src/components/brand/Motion.tsx", "utf8")).toMatch(/ground="paper" decorative letters=\{today\}/);
     expect(readFileSync("src/components/digest/Editorial.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="paper"/);
-    expect(readFileSync("src/components/terminal/Chrome.tsx", "utf8")).toMatch(/<Wordmark height=\{\d+\} ground="paper"/);
+    expect(readFileSync("src/routes/terminal.tsx", "utf8")).toContain("<TerminalHeader");
     const { container } = render(<Monogram height={30} />);
     expect(container.querySelector("path")!.getAttribute("d")).toBe(MARK_PATHS.s.d);
   });

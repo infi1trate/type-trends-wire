@@ -1,7 +1,9 @@
 import { line as voiced, say as sayState } from "@/lib/voice";
 import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-router";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { MobileKeys, TabRow, Ticker, TopBar } from "@/components/terminal/Chrome";
+import { TabRow, Ticker } from "@/components/terminal/Chrome";
+import { TerminalHeader } from "@/components/read/ShellHeader";
+import { showingText } from "@/lib/sector-lens";
 import { TypeIndex } from "@/components/terminal/TypeIndex";
 import { Overview } from "@/components/terminal/Views";
 import { Wire, useWireRealtime } from "@/components/terminal/Wire";
@@ -130,14 +132,15 @@ function Terminal() {
 
   const section = sectionOf(view);
   return (
-    <div className="flex min-h-dvh flex-col bg-void pb-11 md:h-dvh md:overflow-hidden md:pb-0">
+    <div className="flex min-h-dvh flex-col bg-void md:h-dvh md:overflow-hidden">
       <a href="#tk-main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-void focus:p-3">Skip to the panel</a>
       <div className="sticky top-0 z-30 shrink-0">
-        <TopBar active={view} onSelect={setPanel} />
-        <TabRow active={view} onSelect={setPanel} sector={sector} onSector={setSector} readHref={mode.href} onRead={mode.go} />
+        <TerminalHeader active={view} onSelect={setPanel} onGlossary={() => setOverlay("glossary")} />
+        <TabRow active={view} onSelect={setPanel} onKeys={() => setOverlay("glossary")} />
+        <span className="sr-only" aria-live="polite" aria-atomic="true">{showingText(sector)}</span>
         <Ticker />
       </div>
-      <main id="tk-main" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none" aria-label={`${sectionById(section).label} section`}>
+      <main id="tk-main" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none md:overflow-y-auto" aria-label={`${sectionById(section).label} section`}>
         {/* A panel whose read fails shows one retry line in the panel area; the bars, tabs, ticker and footer always stay. */}
         <PartBoundary className="p-3 text-g500" key={view}>
         <Wait>
@@ -182,7 +185,6 @@ function Terminal() {
         </div>
         <a href="https://brandon.wtf" target="_blank" rel="noopener" className="text-ink hover:underline">BRANDON.WTF</a>
       </footer>
-      <MobileKeys active={view} onSelect={setPanel} onRead={mode.go} />
       {overlay === "mcp" && <McpOverlay onClose={() => setOverlay(null)} />}
       {overlay === "taste" && <TasteConsole initialCommand={cmd ?? search.cmd} onClose={() => { setOverlay(null); if (search.cmd) void router.navigate({ href: window.location.pathname + window.location.search.replace(/([?&])cmd=[^&]*&?/, "$1").replace(/[?&]$/, ""), replace: true }); }} onLocal={onLocal} />}
       {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} focus={anchor} />}

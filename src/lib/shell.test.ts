@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BAR_ITEMS, LEAD_TOP_MAX, barAt, frontRows, lensLine, shellRows } from "./shell";
 
-describe("read shell", () => {
+describe("shared Read / Terminal header rows", () => {
   it("one top bar and one sub row at every width", () => {
-    for (const w of [360, 768, 1024, 1440]) expect(shellRows(w)).toEqual(["bar", "sub"]);
+    for (const w of [390, 768, 1024, 1280, 1440]) expect(shellRows(w)).toEqual(["bar", "sub"]);
   });
   it("phones get one Menu button holding the bar's items (with More), Read / Terminal and Lock; from 1024 everything is in the bar", () => {
     expect(barAt(360)).toEqual({ inline: [], menu: [...BAR_ITEMS], menuButton: true });

@@ -14,7 +14,7 @@ describe("/kit", () => {
     expect(SURFACES["kit"]).toMatchObject({ section: "tools", mode: "read", status: "quiet" });
     expect(readSectionOf("/kit")).toBe("tools");
     expect(readFileSync("src/components/read/ToolsViews.tsx", "utf8")).toContain('to="/kit"');
-    const shells = ["src/components/read/ReadShell.tsx", "src/components/digest/Editorial.tsx", "src/components/terminal/Chrome.tsx"].map(f => readFileSync(f, "utf8"));
+    const shells = ["src/components/read/ShellHeader.tsx", "src/components/digest/Editorial.tsx", "src/components/read/ReadShell.tsx"].map(f => readFileSync(f, "utf8"));
     expect(shells.some(s => s.includes('"/kit"'))).toBe(false);
   });
   it("renders its sections in the brief's order with the brand's eight containers", () => {

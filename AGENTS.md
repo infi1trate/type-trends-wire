@@ -79,3 +79,5 @@ use the editor.
 - App Store listings (M2a) are stored only, through `/api/public/ingest-listings` into three service-role tables (per app, per version, slim per week) so text is kept once; nothing reads them until a study is built (see `src/lib/listings/AGENTS.md`).
 
 - Elevation controls and nameplate values are generated from theme/system.ts; Containers and ButtonStates share line levels and native interaction semantics so specimens and pages cannot drift.
+
+- Read and Terminal share `read/ShellHeader.tsx`; Read markup stays unchanged and Terminal scopes that header to light tokens, so section, lens and mode-switch positions remain stable. Mode changes wrap navigation in one owned view transition (handling skipped transitions) and restore focus to the current visible switch half, opening the phone disclosure when needed.

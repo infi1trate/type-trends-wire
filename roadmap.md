@@ -1,3 +1,8 @@
+# Terminal footing · phase 1
+- [x] Extract the unchanged Read header and reuse it in Terminal.
+- [x] Simplify tab row, remove phone key bar, retain keys and switch focus/transition.
+- [x] Check both modes at five widths, tests and typecheck; commit this phase without publication.
+
 # Y1/Y2 · Calendar coverage correction (26 Nov)
 - [x] Share-chart coverage gate for calendar and rise timing, regression tests.
 - [x] Rebuild every stored dossier; recheck every stored block without writer calls; verify withdrawals.

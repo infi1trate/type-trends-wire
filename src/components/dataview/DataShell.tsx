@@ -1,12 +1,13 @@
-// U1 · THE DATA VIEW SHELL — an object's Data view (`?view=data` on its one address) inside the terminal's dark chrome: the same top bar,
-// ticker and keys as /terminal. Its first line names the thing exactly as its Read view does, with the switch and one "Read view" link.
+// U1 · An object's Data view (`?view=data`) shares Terminal's paper header and dark ticker.
+// The object heading and Read view link stay here; the shared header carries the one visible mode switch.
 // F1–F7 open the terminal's sections, [ ] step the object's section tabs, ? the glossary, / the console, Esc closes, ` returns to Read.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { MobileKeys, Ticker, TopBar } from "@/components/terminal/Chrome";
+import { Ticker } from "@/components/terminal/Chrome";
+import { TerminalHeader } from "@/components/read/ShellHeader";
 import { Glossary } from "@/components/terminal/Glossary";
 import { TasteConsole, type LocalCommand } from "@/components/terminal/TasteConsole";
-import { MODE_NAME, OBJECT_NAME, OBJECT_SECTION, VIEW_NAME, keyView, resolveKey, sectionById, stepTab, terminalHref, type ObjectRef, type ViewId } from "@/lib/ia";
+import { OBJECT_NAME, OBJECT_SECTION, VIEW_NAME, keyView, resolveKey, sectionById, stepTab, terminalHref, type ObjectRef, type ViewId } from "@/lib/ia";
 import { lensOfSearch, useLocationParts, useModeToggle } from "@/components/read/lens";
 
 export type DataShellProps = { object: ObjectRef; name: ReactNode; number?: number | null | undefined; kicker?: ReactNode; children: ReactNode };
@@ -47,9 +48,9 @@ export function DataShell({ object, name, number, kicker, children }: DataShellP
     return () => window.removeEventListener("keydown", h);
   }, [go, home, mode, overlay]);
   const read = (e: React.MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); mode.go(); };
-  return <div className="flex min-h-dvh flex-col bg-void pb-11 text-ink md:pb-0" data-data-view={object.type}>
+  return <div className="flex min-h-dvh flex-col bg-void text-ink" data-data-view={object.type}>
     <a href="#tk-main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-ink focus:px-2 focus:text-void">Skip to the data</a>
-    <TopBar active={home} onSelect={go} />
+    <TerminalHeader active={home} onSelect={go} onGlossary={() => setOverlay("glossary")} />
     <Ticker />
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-rule bg-g900 px-3 py-3" data-data-head="">
       <div className="min-w-0">
@@ -57,10 +58,6 @@ export function DataShell({ object, name, number, kicker, children }: DataShellP
         <h1 className="mt-1 break-words text-hero font-semibold" data-data-name="">{number != null && <span className="num mr-2 text-g500">No. {number}</span>}{name}</h1>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
-        <span role="group" aria-label="Mode" className="label inline-flex border border-rule">
-          <a href={mode.href} onClick={read} className="inline-flex min-h-[44px] items-center px-2 text-g500 hover:text-ink md:min-h-8" title="Switch to the Read view (`)">{MODE_NAME.read.toUpperCase()}</a>
-          <span aria-current="page" className="inline-flex min-h-[44px] items-center bg-ink px-2 text-void md:min-h-8">{MODE_NAME.terminal.toUpperCase()}</span>
-        </span>
         <a href={mode.href} onClick={read} className="label inline-flex min-h-[44px] items-center text-ink underline underline-offset-2 md:min-h-8" data-read-view="">Read view</a>
       </div>
     </div>
@@ -70,7 +67,6 @@ export function DataShell({ object, name, number, kicker, children }: DataShellP
       <button type="button" onClick={() => setOverlay("console")} className="label h-6 px-2 text-ink hover:underline">/</button>
       <button type="button" onClick={() => setOverlay("glossary")} className="label h-6 px-2 text-ink hover:underline">GLOSSARY</button>
     </footer>
-    <MobileKeys active={home} onSelect={go} onRead={mode.go} />
     {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} />}
     {overlay === "console" && <TasteConsole onClose={() => setOverlay(null)} onLocal={onLocal} />}
   </div>;
