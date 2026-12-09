@@ -1,0 +1,42 @@
+{
+ "edition": 1,
+ "date": "9 DEC 2026",
+ "cards": [
+  {
+   "id": "1-intro",
+   "ground": "pink",
+   "figure": "566",
+   "unit": "HOMEPAGES",
+   "headline": "Every change recorded",
+   "detail": "Read again and again: type, colour, layout, pictures, headline words.",
+   "link": "slug.global"
+  },
+  {
+   "id": "2-sale",
+   "ground": "yellow",
+   "figure": "34",
+   "unit": "OF 470",
+   "headline": "Homepages in sale mode",
+   "detail": "Fishwife gave Black Friday a button. Bose gave it the headline.",
+   "link": "slug.global/stories/no/119"
+  },
+  {
+   "id": "3-agents",
+   "ground": "paper",
+   "figure": "25",
+   "unit": "OF 282",
+   "headline": "Homepage headlines mention agents",
+   "detail": "Twingate’s now reads “Secure access for humans, workloads, and AI agents.”",
+   "link": "slug.global/stories/no/127"
+  },
+  {
+   "id": "4-proof",
+   "ground": "green",
+   "figure": "131",
+   "unit": "OF 529",
+   "headline": "Homepages have a proof wall: 24.8%",
+   "detail": "The earlier forecast had the share peaking. The current one calls it steady.",
+   "link": "slug.global/stories/no/124"
+  }
+ ]
+}
