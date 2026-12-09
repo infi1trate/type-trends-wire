@@ -13,11 +13,12 @@ export function utcClock(iso: string, form: ClockForm): string {
   return form === "time" ? t : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${t}`;
 }
 
-/** The same time in `timeZone` (undefined = the reader's), 24-hour, in the same shape as `utcClock`. */
+/** The same time in `timeZone` (undefined = the reader's), 24-hour, in the same shape as `utcClock`. Digits are asked for in Latin
+ *  numerals: a locale that writes its own (Arabic, Persian, Bengali) would otherwise parse to NaN here. */
 export function clockText(iso: string, form: ClockForm, locale?: string, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  const parts = new Intl.DateTimeFormat(locale, { timeZone, hourCycle: "h23", hour: "2-digit", minute: "2-digit", day: "numeric", month: "numeric" }).formatToParts(d);
+  const parts = new Intl.DateTimeFormat(locale, { timeZone, numberingSystem: "latn", hourCycle: "h23", hour: "2-digit", minute: "2-digit", day: "numeric", month: "numeric" }).formatToParts(d);
   const get = (k: string) => Number(parts.find(p => p.type === k)?.value ?? 0);
   const t = `${pad(get("hour") % 24)}:${pad(get("minute"))}`;
   return form === "time" ? t : `${get("day")} ${MONTHS[get("month") - 1]} ${t}`;

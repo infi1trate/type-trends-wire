@@ -20,4 +20,8 @@ describe("Terminal clock times", () => {
     expect(zoneText("en-US", "America/New_York", new Date(iso))).toBe("EST");
     expect(zoneText("en-US", "UTC", new Date(iso))).toBe("UTC");
   });
+  it("a locale with its own numerals still gives a clock, not NaN", () => {
+    expect(clockText("2026-12-09T13:12:00Z", "day-time", "ar-EG", "Africa/Cairo")).toBe("9 Dec 15:12");
+    expect(clockText("2026-12-09T13:12:00Z", "time", "fa-IR", "Asia/Tehran")).toBe("16:42");
+  });
 });
