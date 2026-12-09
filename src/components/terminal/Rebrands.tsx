@@ -93,7 +93,7 @@ export function RebrandDesk({ sector, onSector }: { sector: string; onSector: (s
   const [pending, go] = useTransition();
   const reset = () => setLimit(PAGE);
   return <section aria-label="Moves" aria-busy={pending} className={`flex min-h-0 flex-1 flex-col ${pending ? "opacity-60" : ""}`}>
-    <PanelHeader g="p-rebrands" title="F3 MOVES" meta={<span className="num">{d.counts.rebrands}<span className="max-sm:hidden"> REBRANDS</span> · {d.counts.total - d.counts.rebrands}<span className="max-sm:hidden"> IDENTITY CHANGES</span> SINCE 2021 · {d.counts.this_quarter} THIS Q<span className="max-sm:hidden">UARTER</span></span>} />
+    <PanelHeader g="p-rebrands" title="CONFIRMED BRAND MOVES" meta={<span className="num">{d.counts.rebrands}<span className="max-sm:hidden"> REBRANDS</span> · {d.counts.total - d.counts.rebrands}<span className="max-sm:hidden"> IDENTITY CHANGES</span> SINCE 2021 · {d.counts.this_quarter} THIS Q<span className="max-sm:hidden">UARTER</span></span>} />
     <div className="flex flex-wrap items-center gap-2 border-b border-rule p-3">
       <Seg label="Source" options={SOURCES} value={source} onChange={v => go(() => { setSource(v); reset(); })} />
       <Seg label="Year" options={["ALL", ...d.years.map(String)] as string[]} value={year} onChange={v => go(() => { setYear(v); reset(); })} />

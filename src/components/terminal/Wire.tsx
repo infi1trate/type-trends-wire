@@ -7,17 +7,14 @@ import { decodeEntities } from "@/lib/entities";
 import { wireShown } from "@/lib/launches";
 import { alertDisplayTitle } from "@/lib/labels";
 import { Empty, Loading, PanelHeader, QueryBar, Seg } from "./primitives";
+import { LocalTime, TimesIn } from "./LocalTime";
 import { sitePath, sourceName } from "@/lib/brand";
 
 const TAGS = ["ALL", "TYPE", "COLOR", "BRAND", "UI", "WEB", "MOTION", "AI"] as const;
 const KINDS = ["ALL", "RSS", "HN", "BSKY", "PH", "ALERT"] as const;
 const KIND_OF: Record<(typeof KINDS)[number], string | null> = { ALL: null, RSS: "rss", HN: "hn", BSKY: "bluesky", PH: "producthunt", ALERT: "alert" };
-const KIND_LABEL: Record<string, string> = { rss: "RSS", hn: "HN", bluesky: "BSKY", arena: "ARENA", producthunt: "PH", alert: "ALERT" };
-const pad = (n: number) => String(n).padStart(2, "0");
-const hhmm = (s: string) => {
-  const d = new Date(s);
-  return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-};
+const KIND_LABEL: Record<string, string> = { rss: "RSS", hn: "HACKER NEWS", bluesky: "BLUESKY", arena: "ARENA", producthunt: "PRODUCT HUNT", alert: "ALERT" };
+const KIND_FULL: Record<string, string> = { RSS: "RSS feeds", HN: "Hacker News", BSKY: "Bluesky", PH: "Product Hunt" };
 
 /** Subscribe once to realtime INSERTs; prepends into the wire cache and reports new ids. */
 export function useWireRealtime(onNew: (id: number) => void) {
@@ -39,6 +36,17 @@ export function useWireRealtime(onNew: (id: number) => void) {
       supabase.removeChannel(ch);
     };
   }, [qc]);
+}
+
+type Row = WireItem & { source: string; title: string; excerpt: string | null };
+const tagsOf = (r: Row) => r.tags.filter((t) => t !== "alert").map((t) => `[${t.toLowerCase().replace(/_/g, " ")}]`).join(" ");
+/** The narrow Wire column on All signals: one muted meta line (time · kind, tags at its end), the headline under it at full width, 3 lines at most. */
+function CompactItem({ r, fresh }: { r: Row; fresh: boolean }) {
+  const href = r.source_kind === "alert" ? sitePath(r.url) : r.url, tags = tagsOf(r);
+  return <li className={`border-b border-rule px-3 py-2 hover:bg-g900 ${fresh ? "animate-slide-in new-rule" : ""}`} data-wire-compact="">
+    <p className={`label flex flex-wrap gap-x-1 ${r.source_kind === "alert" ? "text-highlight" : "text-g500"}`}><LocalTime iso={r.published_at} className="tabular-nums" /><span>· {KIND_LABEL[r.source_kind] ?? r.source.toUpperCase()}</span>{tags && <span className="text-g500">{tags}</span>}</p>
+    <a href={href} {...(r.source_kind === "alert" ? {} : { target: "_blank", rel: "noopener noreferrer" })} className="line-clamp-3 text-ink hover:underline">{r.title}</a>
+  </li>;
 }
 
 export function Wire({ compact = false, freshIds }: { compact?: boolean; freshIds: Set<number> }) {
@@ -66,10 +74,10 @@ export function Wire({ compact = false, freshIds }: { compact?: boolean; freshId
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Wire">
-      <PanelHeader g="p-wire" title={compact ? "WIRE" : "F8 WIRE"} meta={<span aria-live="polite">{rows.length} ITEMS</span>} />
+      <PanelHeader g="p-wire" title={compact ? "WIRE" : "NEWS WIRE · DESIGN PRESS AND POSTS"} meta={<><span aria-live="polite">{rows.length} ITEMS</span> · <TimesIn /></>} />
       {!compact && (
         <div className="flex flex-col gap-2 border-b border-rule p-3 lg:flex-row lg:items-center">
-          <Seg label="Source kind" options={KINDS} value={kind} onChange={setKind} />
+          <Seg label="Source kind" options={KINDS} value={kind} onChange={setKind} render={o => KIND_FULL[o] && o !== "RSS" ? <abbr title={KIND_FULL[o]} className="no-underline">{o}</abbr> : o} />
           <Seg label="Tag" options={TAGS} value={tag} onChange={setTag} />
           <label className="flex h-10 items-center border border-rule md:h-8">
             <span className="sr-only">Source</span>
@@ -95,15 +103,15 @@ export function Wire({ compact = false, freshIds }: { compact?: boolean; freshId
         (data ?? []).length === 0 ? <Empty why={voiced("terminal.wire.1")} /> : <p className="p-3 text-g500">{voiced("terminal.wire.2")}</p>
       ) : (
         <ul className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-          {rows.map((r) => (
+          {rows.map((r) => compact ? <CompactItem key={r.id} r={r} fresh={freshIds.has(r.id)} /> : (
             <li
               key={r.id}
               className={`group relative flex min-h-10 items-baseline gap-3 border-b border-rule px-3 py-2 hover:bg-g900 md:min-h-8 md:py-1.5 ${
                 freshIds.has(r.id) ? "animate-slide-in new-rule" : ""
               }`}
             >
-              <time className="shrink-0 tabular-nums text-g500">{hhmm(r.published_at)}</time>
-              <span className={`label w-[5ch] shrink-0 ${r.source_kind === "alert" ? "text-highlight" : "text-g500"}`}>{KIND_LABEL[r.source_kind] ?? ""}</span>
+              <LocalTime iso={r.published_at} className="shrink-0 tabular-nums text-g500" />
+              <span className={`label w-[12ch] shrink-0 ${r.source_kind === "alert" ? "text-highlight" : "text-g500"}`}>{KIND_LABEL[r.source_kind] ?? ""}</span>
               <span className="label hidden w-[18ch] shrink-0 truncate text-g500 sm:inline">{r.source.toUpperCase()}</span>
               <span className="min-w-0 flex-1">
                 {r.source_kind === "alert" ? (

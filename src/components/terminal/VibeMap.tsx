@@ -27,14 +27,14 @@ export function VibeMap({ sector, onSector, onMethod }: { sector: string; onSect
     const span = Math.max(x1 - x0, y1 - y0) || 1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, k = (SIZE - 2 * PAD) / span;
     return { X: (x: number) => SIZE / 2 + (x - cx) * k, Y: (y: number) => SIZE / 2 - (y - cy) * k };
   }, [points]);
-  if (!data) return <section className="flex-1"><PanelHeader g="p-vibe-map" title="F7 VIBE MAP" /><p className="p-3 text-compare-muted">{voiced("terminal.vibeMap.1")}</p></section>;
+  if (!data) return <section className="flex-1"><PanelHeader g="p-vibe-map" title="VIBE MAP · SITES BY STYLE" /><p className="p-3 text-compare-muted">{voiced("terminal.vibeMap.1")}</p></section>;
   const order = (c: number | null) => points.filter(p => c == null || p.cluster === c).sort((a, b) => a.x - b.x || a.y - b.y || a.domain.localeCompare(b.domain));
   const focused = points.find(p => p.domain === focus) ?? null;
   const sel = clusters.find(c => c.id === selected) ?? null;
   const members = selected == null ? [] : order(selected).filter(p => sector === "all" || p.sector === sector);
   const [ax, ay] = data.axes;
   return <section aria-label="Vibe map" className="flex min-h-0 flex-1 flex-col">
-    <PanelHeader g="p-vibe-map" title="F7 VIBE MAP" meta={<span className="num">{data.n} SITES · {data.k} CLUSTERS · {data.quarter}</span>} />
+    <PanelHeader g="p-vibe-map" title="VIBE MAP · SITES BY STYLE" meta={<span className="num">{data.n} SITES · {data.k} CLUSTERS · {data.quarter}</span>} />
     <div className="flex flex-wrap items-center gap-3 border-b border-rule p-3">
       <label className="label flex items-center gap-2 text-compare-muted">SECTOR
         <select value={sector} onChange={e => onSector(e.target.value)} className="label h-10 border border-rule bg-void px-2 text-ink md:h-8"><option value="all">ALL</option>{SECTORS.map(s => <option key={s} value={s}>{s.toUpperCase()}</option>)}</select>
@@ -69,7 +69,7 @@ export function VibeMap({ sector, onSector, onMethod }: { sector: string; onSect
           return <li key={c.id} className="border-b border-rule">
             <button type="button" aria-pressed={selected === c.id} onClick={() => { setSelected(selected === c.id ? null : c.id); setFocus(null); }} className={`flex w-full flex-col gap-1 p-3 text-left ${selected === c.id ? "bg-g800" : "hover:bg-g900"}`}>
               <span className="flex justify-between gap-2"><span className="font-semibold text-ink">{c.name.toUpperCase()}</span><span className="num text-ink">{n}</span></span>
-              <span className="label tabular-nums text-compare-muted">{pct(c.share)} OF MAP{c.momentum ? ` · ${c.momentum.delta_pts >= 0 ? "+" : ""}${c.momentum.delta_pts.toFixed(1)} PTS VS ${c.momentum.from_quarter} (N=${c.momentum.from_n})` : " · NO EARLIER QUARTER TO COMPARE YET"}</span>
+              <span className="label tabular-nums text-compare-muted">{pct(c.share)} OF MAP{c.momentum ? ` · ${c.momentum.delta_pts >= 0 ? "+" : ""}${c.momentum.delta_pts.toFixed(1)} PTS VS ${c.momentum.from_quarter} (${c.momentum.from_n} SITES)` : " · NO EARLIER QUARTER TO COMPARE YET"}</span>
               <span className="label text-compare-muted">{(c.top_sectors ?? []).slice(0, 3).map(s => `${s.sector.toUpperCase()} ${s.n}`).join(" · ")}</span>
             </button>
           </li>;

@@ -6,13 +6,13 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { latestBriefQuery, signalsQuery, todayQuery } from "@/lib/data";
 import { buildToday } from "@/lib/today";
 import { PanelHeader } from "./primitives";
+import { LocalTime, TimesIn } from "./LocalTime";
 import { StoryRow } from "@/components/read/StoryCard";
 import { fromToday } from "@/lib/stories";
 import type { PanelId } from "./panels";
 import { StoryQueue } from "./StoryQueue";
 import { PartBoundary } from "@/components/read/Later";
 
-const hm = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 export function Today({ go, onGlossary, focus }: { go: (p: PanelId) => void; onGlossary: () => void; focus?: string | undefined }) {
   const { data } = useSuspenseQuery(todayQuery());
@@ -23,12 +23,12 @@ export function Today({ go, onGlossary, focus }: { go: (p: PanelId) => void; onG
   const t = useMemo(() => buildToday({ ...data, type: null, headline }), [data, headline]);
   return (
     <section aria-label="Today" className="flex min-h-0 flex-1 flex-col md:overflow-y-auto">
-      <PanelHeader title="TODAY" g="p-today" meta={<span className="num">{t.date}</span>} />
+      <PanelHeader title="WHAT MOVED" g="p-today" meta={<><span className="num">{t.date}</span> · <TimesIn /></>} />
       {/* The story list's own read failing leaves the TODAY lines below in place, with one retry line where the list was. */}
       <PartBoundary className="border-b border-rule p-3 text-g500"><StoryQueue focus={focus} /></PartBoundary>
       <div className="border-b border-rule">
         <div className="flex flex-col gap-1 border-b border-rule p-3">
-          <p className="label text-g500">{t.date} · DATA AS OF <span className="text-ink">{t.asOf ? hm(t.asOf) : "NO DATA YET"}</span></p>
+          <p className="label text-g500">{t.date} · DATA AS OF <span className="text-ink">{t.asOf ? <LocalTime iso={t.asOf} form="day-time" /> : "NO DATA YET"}</span></p>
           <p className="t-say text-g500">New here? Each line says what moved and links to the proof. <button type="button" onClick={onGlossary} className="text-ink underline underline-offset-2 max-md:min-h-11">Glossary (?)</button></p>
         </div>
         {t.note && <p className="t-say border-b border-rule p-3 text-g500">{t.note}</p>}

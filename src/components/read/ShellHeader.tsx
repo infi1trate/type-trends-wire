@@ -171,11 +171,12 @@ export function useMastheadTuck() {
   useEffect(() => {
     const el = ref.current, mast = el?.querySelector<HTMLElement>(".masthead");
     if (!el || !mast) return;
-    const set = () => { el.style.top = tuckTop(mast.offsetHeight); };
+    // Phones: the part of the sticky block that stays in view, so table header rows can stick just under it (--tk-stuck).
+    const set = () => { el.style.top = tuckTop(mast.offsetHeight); document.documentElement.style.setProperty("--tk-stuck", `${Math.max(0, Math.round(el.offsetHeight - mast.offsetHeight))}px`); };
     set();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(set);
-    ro?.observe(mast); window.addEventListener("resize", set);
-    return () => { ro?.disconnect(); window.removeEventListener("resize", set); };
+    ro?.observe(mast); ro?.observe(el); window.addEventListener("resize", set);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", set); document.documentElement.style.removeProperty("--tk-stuck"); };
   }, []);
   return ref;
 }

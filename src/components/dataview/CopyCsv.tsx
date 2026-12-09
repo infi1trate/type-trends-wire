@@ -9,7 +9,8 @@ export function tableCells(t: HTMLTableElement): { head: string[]; rows: string[
   // Staff-only controls (the Pitch column) are not data: cells marked data-no-csv, or holding such a control, are left out.
   const keep = (c: Element) => !c.hasAttribute("data-no-csv") && !c.querySelector("[data-no-csv]");
   const headRow = t.tHead?.rows[0] ?? null;
-  const head = headRow ? [...headRow.cells].filter(keep).map(text) : [];
+  // A header cell renamed on screen keeps its old CSV name in data-csv, because readers paste copies into sheets keyed by it.
+  const head = headRow ? [...headRow.cells].filter(keep).map(c => c.getAttribute("data-csv") ?? text(c)) : [];
   const rows = [...t.tBodies].flatMap(b => [...b.rows]).map(r => [...r.cells].filter(keep).map(text));
   return { head, rows };
 }

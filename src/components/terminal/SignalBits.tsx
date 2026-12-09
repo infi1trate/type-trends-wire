@@ -1,3 +1,4 @@
+import { Hd } from "./primitives";
 import { StoryLink } from "@/components/dataview/StoryLink";
 import { useCallback, useEffect, useState } from "react";
 import { BASIS_WORD, basis as basisOf, type Basis } from "@/lib/labels";
@@ -48,12 +49,12 @@ export function SignalTable({ rows, onOpen, reasons = false, caption }: { rows: 
     <div className="hidden md:block"><CsvScope><table className="w-full border-collapse text-body">
       <caption className="sr-only">{caption}</caption>
       <thead><tr>
-        <th scope="col" className={th}>SIGNAL<Info g="signal" /></th>
-        <th scope="col" className={th}>STAGE<Info g="stage" /></th>
-        <th scope="col" className={`${th} text-right`}>SHARE<Info g="share" /></th>
-        <th scope="col" className={th}>MOMENTUM<Info g="momentum-index" /></th>
-        <th scope="col" className={th}>CONFIDENCE<Info g="confidence" /></th>
-        {reasons && <th scope="col" className={th}>WHY THIS TIER<Info g={`tier-${rows[0]?.tier ?? "headline"}`} /></th>}
+        <th scope="col" className={th}><Hd>SIGNAL<Info g="signal" /></Hd></th>
+        <th scope="col" className={th}><Hd>STAGE<Info g="stage" /></Hd></th>
+        <th scope="col" className={`${th} text-right`}><Hd>SHARE<Info g="share" /></Hd></th>
+        <th scope="col" className={th}><Hd>MOMENTUM<Info g="momentum-index" /></Hd></th>
+        <th scope="col" className={th}><Hd>CONFIDENCE<Info g="confidence" /></Hd></th>
+        {reasons && <th scope="col" className={th}><Hd>WHY THIS TIER<Info g={`tier-${rows[0]?.tier ?? "headline"}`} /></Hd></th>}
         <th scope="col" className={th}><span className="sr-only">Story</span></th>
       </tr></thead>
       <tbody>{rows.map(s => <tr key={s.key} tabIndex={0} onClick={() => onOpen(s.key)} onKeyDown={e => { if (e.key === "Enter") onOpen(s.key); }} className="h-8 cursor-pointer border-b border-rule align-middle hover:bg-g900 focus-visible:bg-g900">

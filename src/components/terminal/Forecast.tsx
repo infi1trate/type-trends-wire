@@ -14,7 +14,7 @@ import { ChartOfWeek } from "./ChartCard";
 import { SECTORS } from "@/lib/library";
 import { Button } from "@/components/ui/button";
 import { LibraryBand } from "./LibraryShared";
-import { Overlay } from "./primitives";
+import { Hd, Overlay } from "./primitives";
 import { QuarterLine, type QuarterPoint as Pt } from "@/components/chartkit";
 import { BasisChip, ConfidenceText, MomentumText, TierChip } from "./SignalBits";
 import { signalsQuery } from "@/lib/data";
@@ -64,12 +64,12 @@ export function ForecastPanel() {
   const { data: discourseSince } = useQuery(discourseSinceQuery());
   const coverage = coverageSentences(card, { discourseSince });
   const { data: ledger } = useQuery(ledgerQuery());
-  const ls = ledger?.summary, liveRecord = !ls ? voiced("busy.ledgerRecord") : ls.rate != null ? `${Math.round(ls.rate * 100)}% · N=${ls.resolved}` : ls.resolved ? `${ls.hits} OF ${ls.resolved} LANDED · ${ls.open} OPEN` : `NONE RESOLVED · ${ls.open} OPEN`;
+  const ls = ledger?.summary, liveRecord = !ls ? voiced("busy.ledgerRecord") : ls.rate != null ? `${Math.round(ls.rate * 100)}% · ${ls.resolved} RESOLVED` : ls.resolved ? `${ls.hits} OF ${ls.resolved} LANDED · ${ls.open} OPEN` : `NONE RESOLVED · ${ls.open} OPEN`;
   return <div className="library min-h-0 flex-1 md:overflow-y-auto">
     <section aria-label="Model card" className="border-b border-rule bg-void">
       <h2 className="label flex items-center border-b border-rule bg-g900 px-3 py-2 font-semibold">MODEL CARD<Info g="p-model-card" /></h2>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
-      {([["DATA THROUGH", card?.data_through ?? voiced("terminal.forecast.3"), "quarter"], ["MEDIAN MAE", card?.median_mae_pts == null ? `Not scored yet (${card?.n_backtested ?? 0} backtested)` : `${card.median_mae_pts.toFixed(1)} PTS`, "p-model-card"], ["BACKTEST HIT-RATE", card?.hit_rate == null ? "Not scored yet" : pct(card.hit_rate, 0), "p-model-card"], ["LIVE RECORD", liveRecord, "ledger"], ["FITTED / TRAITS", `${card?.n_forecast_ok ?? 0} / ${card?.n_traits ?? 0}`, "projection"], ["USABLE QUARTERS", card?.usable_quarters_all.length ? card.usable_quarters_all.join(" ") : voiced("terminal.forecast.4"), "coverage"]] as const).map(([l, v, g]) =>
+      {([["DATA THROUGH", card?.data_through ?? voiced("terminal.forecast.3"), "quarter"], ["TYPICAL MISS", card?.median_mae_pts == null ? `Not scored yet (${card?.n_backtested ?? 0} backtested)` : `${card.median_mae_pts.toFixed(1)} PTS`, "p-model-card"], ["BACKTEST HITS", card?.hit_rate == null ? "Not scored yet" : pct(card.hit_rate, 0), "p-model-card"], ["LIVE RECORD", liveRecord, "ledger"], ["TRAITS FITTED", `${card?.n_forecast_ok ?? 0} / ${card?.n_traits ?? 0}`, "projection"], ["USABLE QUARTERS", card?.usable_quarters_all.length ? card.usable_quarters_all.join(" ") : voiced("terminal.forecast.4"), "coverage"]] as const).map(([l, v, g]) =>
         <div key={l} className="min-w-0 border-r border-rule p-2"><div className="label flex items-center text-compare-muted">{l}<Info g={g} /></div><div className="label break-words font-semibold">{v}</div></div>)}
       </div>
       {coverage.length > 0 && <ul className="border-t border-rule p-3 text-compare-muted">{coverage.map(c => <li key={c}>{c}</li>)}</ul>}
@@ -82,11 +82,11 @@ export function ForecastPanel() {
     <LibraryBand g="p-next-wave" title={`NEXT WAVE · HEADLINE · TOP 15 · ${sector === "all" ? "ALL SECTORS" : sector}`}>
       <ul className="divide-y divide-rule md:hidden">{wave.map(({ a, s, x }) => <li key={key(a)} className="space-y-1 p-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2"><Button variant="link" className="label h-auto min-h-11 whitespace-normal p-0 text-left text-ink" onClick={() => setOpen(a)}><TraitName {...a} /></Button><BasisChip k={key(a)} /><Explainer {...a} /></div>
-        <div className="label flex flex-wrap gap-x-3 text-compare-muted"><StageTag stage={s.stage} /><span>SHARE {pct(s.current_share)}</span><span>+4Q {s.proj_q4 == null ? NO_PROJ : `${pct(s.proj_q4)} (${pct(s.proj_q4_lo, 0)}–${pct(s.proj_q4_hi, 0)})`}</span>{x && <><span>MOMENTUM <MomentumText s={x} /></span><span>CONFIDENCE <ConfidenceText s={x} /></span></>}</div>
+        <div className="label flex flex-wrap gap-x-3 text-compare-muted"><StageTag stage={s.stage} /><span>SHARE {pct(s.current_share)}</span><span>IN 4 QUARTERS {s.proj_q4 == null ? NO_PROJ : `${pct(s.proj_q4)} (${pct(s.proj_q4_lo, 0)}–${pct(s.proj_q4_hi, 0)})`}</span>{x && <><span>MOMENTUM <MomentumText s={x} /></span><span>CONFIDENCE <ConfidenceText s={x} /></span></>}</div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><QuarterLine look="data" quarters={s.quarters ?? []} proj={projOf(s)} /></div>
       </li>)}</ul>
       <div className="hidden overflow-x-auto md:block"><CsvScope><table className="w-full min-w-[880px] text-left">
-        <thead className="label text-compare-muted"><tr className="border-b border-rule">{[{ h: "SIGNAL", g: "trait" }, { h: "BASIS", g: "basis-measured" }, { h: "STAGE", g: "stage" }, { h: "SHARE", g: "share" }, { h: "+4Q (LO–HI)", g: "projection" }, { h: "MOMENTUM", g: "momentum-index" }, { h: "CONFIDENCE", g: "confidence" }, { h: "SERIES", g: "series" }].map(({ h, g }) => <th key={h} scope="col" className="p-2 font-normal"><span className="inline-flex items-center">{h}<Info g={g} /></span></th>)}</tr></thead>
+        <thead className="label text-compare-muted"><tr className="border-b border-rule">{[{ h: "SIGNAL", g: "trait" }, { h: "BASIS", g: "basis-measured" }, { h: "STAGE", g: "stage" }, { h: "SHARE", g: "share" }, { h: "IN 4 QUARTERS (RANGE)", g: "projection", csv: "+4Q (LO–HI)i" }, { h: "MOMENTUM", g: "momentum-index" }, { h: "CONFIDENCE", g: "confidence" }, { h: "SERIES", g: "series" }].map(({ h, g, ...rest }) => <th key={h} scope="col" className="p-2 font-normal" data-csv={"csv" in rest ? rest.csv : undefined}><Hd>{h}<Info g={g} /></Hd></th>)}</tr></thead>
         <tbody>{wave.map(({ a, s, x }) => <tr key={key(a)} className="border-b border-rule align-middle">
           <td className="p-2"><Button variant="link" className="label h-auto whitespace-normal p-0 text-left text-ink" onClick={() => setOpen(a)}><TraitName {...a} /></Button><Explainer {...a} /></td>
           <td className="p-2"><BasisChip k={key(a)} /></td>
@@ -182,10 +182,10 @@ export function TraitDetail({ dimension, value, explainer = true }: { dimension:
       <p className="label text-compare-muted">{main.status === "ok" ? `MODEL ${main.model?.toUpperCase()} · ${ev.usable} USABLE QUARTERS` : `Not fitted yet: ${ev.usable ?? 0} of the 4 usable quarters a curve needs`}{ev.crossed_20 ? ` · CROSSED 20% ${ev.crossed_20}` : ""}</p>
       <QuarterLine look="data" large label={traitLabel(dimension, value)} quarters={ev.quarters ?? []} proj={projOf(main)} fitted={ev.fitted} backtest={bt.predictions} sectors={sectors} />
       <p className="label text-compare-muted">SOLID = MEASURED · DASHED = FIT · CONE = 80% BOOTSTRAP · DOTTED = 2025Q2 BACKTEST · GREY LINES = SECTORS · FAINT POINTS = UNUSABLE QUARTERS (N&lt;15 OR COVERAGE&lt;25%)</p>
-      <p className="label">BACKTEST {bt.status === "ok" ? `MAE ${bt.mae_pts?.toFixed(1)} PTS · HIT ${pct(bt.hit_rate, 0)}` : "· not enough history before 2025Q2 to test this trait"}</p>
+      <p className="label">BACKTEST {bt.status === "ok" ? `TYPICAL MISS ${bt.mae_pts?.toFixed(1)} PTS · HITS ${pct(bt.hit_rate, 0)}` : "· not enough history before 2025Q2 to test this trait"}</p>
       <div><button type="button" aria-expanded={parts} onClick={() => setParts(p => !p)} className="label inline-flex min-h-11 items-center text-ink underline underline-offset-2 md:min-h-0">{parts ? "▾" : "▸"} SEVEN SCORE PARTS</button>{parts && <div className="mt-2"><Components comp={comp} /></div>}</div>
       <div><h3 className="label flex items-center text-compare-muted">LED BY<Info g="p-led-by" /></h3><ul className="flex flex-wrap gap-x-3">{(ev.sites ?? []).map(s => <li key={s.domain}><Link to="/brands/$domain" params={{ domain: s.domain }} search={{ view: "data" }} className="underline-offset-2 hover:underline">{s.domain}</Link> <span className="label text-compare-muted">{s.adopted} · +{s.lead}Q</span></li>)}{!ev.sites?.length && <li className="text-compare-muted">{voiced("terminal.forecast.10")}</li>}</ul></div>
-      <div className="overflow-x-auto"><CsvScope><table className="w-full text-left"><thead className="label text-compare-muted"><tr>{[{ h: "QUARTER", g: "quarter" }, { h: "SHARE", g: "share" }, { h: "N", g: "sample-n" }, { h: "COVERAGE", g: "coverage" }].map(({ h, g }) => <th key={h} scope="col" className="p-1 font-normal"><span className="inline-flex items-center">{h}<Info g={g} /></span></th>)}</tr></thead><tbody>{(ev.quarters ?? []).filter(p => p.n > 0).map(p => <tr key={p.q} className={`label tabular-nums ${p.n < 15 || p.c < .25 ? "text-compare-muted" : ""}`}><td className="p-1">{p.q}</td><td className="p-1">{pct(p.s)}</td><td className="p-1">{p.n}</td><td className="p-1">{(p.c * 100).toFixed(0)}%</td></tr>)}</tbody></table></CsvScope></div>
+      <div className="overflow-x-auto"><CsvScope><table className="w-full text-left"><thead className="label text-compare-muted"><tr>{[{ h: "QUARTER", g: "quarter" }, { h: "SHARE", g: "share" }, { h: "SITES", g: "sample-n", csv: "Ni" }, { h: "COVERAGE", g: "coverage" }].map(({ h, g, ...rest }) => <th key={h} scope="col" className="p-1 font-normal" data-csv={"csv" in rest ? rest.csv : undefined}><Hd>{h}<Info g={g} /></Hd></th>)}</tr></thead><tbody>{(ev.quarters ?? []).filter(p => p.n > 0).map(p => <tr key={p.q} className={`label tabular-nums ${p.n < 15 || p.c < .25 ? "text-compare-muted" : ""}`}><td className="p-1">{p.q}</td><td className="p-1">{pct(p.s)}</td><td className="p-1">{p.n}</td><td className="p-1">{(p.c * 100).toFixed(0)}%</td></tr>)}</tbody></table></CsvScope></div>
     </div>}
   </>;
 }

@@ -81,11 +81,13 @@ export function Seg<T extends string>({
   value,
   onChange,
   label,
+  render,
 }: {
   options: readonly T[];
   value: T;
   onChange: (v: T) => void;
   label: string;
+  render?: (o: T) => React.ReactNode;
 }) {
   return (
     <div role="group" aria-label={label} className="no-scrollbar flex overflow-x-auto border border-rule">
@@ -99,18 +101,23 @@ export function Seg<T extends string>({
             o === value ? "bg-ink text-void" : "text-g500 hover:text-ink"
           }`}
         >
-          {o}
+          {render ? render(o) : o}
         </button>
       ))}
     </div>
   );
 }
 
+/** A column header's label and its "i" button on one line; the header cell wraps between words before this pair. */
+export function Hd({ children }: { children: React.ReactNode }) {
+  return <span className="inline-flex items-center whitespace-nowrap">{children}</span>;
+}
+
 export function PanelHeader({ title, meta, g }: { title: string; meta?: React.ReactNode; g?: string }) {
   return (
-    <div className="flex h-8 items-center justify-between border-b border-rule bg-g900 px-3">
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 border-b border-rule bg-g900 px-3 py-1 md:h-8 md:flex-nowrap md:py-0">
       <h2 className="label flex min-w-0 items-center font-semibold text-ink"><span className="truncate">{title}</span>{g && <Info g={g} />}</h2>
-      {meta && <div className="label text-g500">{meta}</div>}
+      {meta && <div className="label min-w-0 text-g500 md:truncate">{meta}</div>}
     </div>
   );
 }

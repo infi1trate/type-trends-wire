@@ -30,7 +30,7 @@ export function HeadlineStrip({ dims, title, g, max, match }: { dims: Dimension[
   const lens = useMemo(() => lensSignals(data.snap.rows, data.tiers, sector), [data, sector]);
   const rows = useMemo(() => headlineOnly(lens.signals).filter(s => dims.includes(s.dimension) && (!match || match(s.key))).sort(byMomentum).slice(0, max ?? 999), [lens, dims, max, match]);
   return <section aria-label={title} className="shrink-0 border-b border-rule">
-    <PanelHeader title={title} g={g} meta={data ? <>{rows.length} HEADLINE · {sectorName(lens.scope).toUpperCase()} · RUN {data.snap.run_id}</> : null} />
+    <PanelHeader title={title} g={g} meta={data ? <>{rows.length} HEADLINE SIGNALS · {sectorName(lens.scope).toUpperCase()} · CRAWL {data.snap.run_id}</> : null} />
     {restated && <p className="border-b border-rule px-3 py-2 text-g500" data-restated="">{restated}</p>}
     {lens.note && <p className="border-b border-rule px-3 py-2 text-g500">{lens.note}</p>}
     {isLoading ? <div className="p-3"><Loading /></div> : rows.length ? <div className="max-h-[50vh] overflow-auto"><SignalTable rows={rows} onOpen={drawer.open} caption={title} /></div>
@@ -53,7 +53,7 @@ export function AllSignals({ compact = false }: { compact?: boolean }) {
   const unstaged = useMemo(() => { if (tier === "headline" || !data) return []; const staged = new Set(signals.map(s => s.key)); return signalList(data.tiers).filter(r => r.tier === tier && !staged.has(r.key)); }, [data, signals, tier]);
   const opts = TIERS.map(t => `${TIER_WORD[t]} ${counts[t]}`) as unknown as readonly string[];
   return <section aria-label="All signals" className="flex min-h-0 flex-1 flex-col">
-    <PanelHeader title={compact ? "SIGNALS" : "ALL SIGNALS"} g="p-all-signals" meta={data?.snap.run_id ? <>{sectorName(lens.scope).toUpperCase()} · RUN {data.snap.run_id}</> : null} />
+    <PanelHeader title={compact ? "SIGNALS" : "EVERY SIGNAL WE TRACK"} g="p-all-signals" meta={data?.snap.run_id ? <>{sectorName(lens.scope).toUpperCase()} · CRAWL {data.snap.run_id}</> : null} />
     {lens.note && <p className="border-b border-rule px-3 py-2 text-g500">{lens.note}</p>}
     <div className="flex flex-wrap items-center gap-2 border-b border-rule p-2">
       <Seg label="Tier" options={opts} value={opts[TIERS.indexOf(tier)]!} onChange={v => setTier(TIERS[opts.indexOf(v)]!)} />

@@ -1480,7 +1480,8 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 .terminal-shell .shell-nav :is(a, button, select) { min-height: var(--tk-layout-tap); }
 @media (min-width: 1024px) {
   .terminal-shell .shell-sections > ul { overflow: visible; }
-  .terminal-shell .shell-key-hint { display: inline; position: absolute; right: calc(100% + 2px); font-family: var(--sys-text-code-family); font-size: calc(var(--sys-text-kicker-size) * .55); letter-spacing: 0; font-weight: 400; color: var(--sys-color-ink-muted); }
+  /* A small keycap left of its label (absolute, so no label moves): 10 px type, 1 px box, 4 px clear of the label. */
+  .terminal-shell .shell-key-hint { display: inline-block; position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%); font-family: var(--sys-text-code-family); font-size: 10px; line-height: 1; padding: 1px 1px; border: 1px solid currentColor; letter-spacing: 0; font-weight: 400; color: var(--sys-color-ink-muted); }
 }
 @media (min-width: 768px) { .digest.terminal-shell #shell-sheet .shell-switch { display: none; } }
 /* The router's mode transition keeps the named header still and fades only the surface beneath it. */
@@ -1491,3 +1492,28 @@ html:active-view-transition-type(mode)::view-transition-old(root) { animation: s
 html:active-view-transition-type(mode)::view-transition-new(root) { animation: slug-fade-in 150ms linear both; }
 html:active-view-transition-type(mode)::view-transition-old(ed-main) { animation: slug-fade-in 150ms linear reverse both; }
 html:active-view-transition-type(mode)::view-transition-new(ed-main) { animation: slug-fade-in 150ms linear both; }
+
+/* Terminal legibility (phase 2). One left/right edge: the body shares the header column's text edges (Read's .ed-wrap inset);
+   panels keep their 12 px inner padding, so the panel area is inset by the column edge less that padding. Rules stop at the column. */
+:root { --tk-col-g: var(--tk-layout-gutter); --tk-in: .75rem; }
+@media (min-width: 1024px) { :root { --tk-col-g: var(--tk-layout-gutter-lg); } }
+.tk-edge { padding-inline: max(var(--tk-col-g), calc((100% - var(--tk-layout-wrap)) / 2 + var(--tk-col-g))); }
+.tk-body { padding-inline: max(calc(var(--tk-col-g) - var(--tk-in)), calc((100% - var(--tk-layout-wrap)) / 2 + var(--tk-col-g) - var(--tk-in))); }
+.tk-foot > div > :last-child { padding-right: 0; }
+.tk-tab { padding-left: 0; padding-right: 1.5rem; }
+.tk-tab:last-child { padding-right: 0; }
+#tk-main table :is(th, td):first-child { padding-left: var(--tk-in); }
+#tk-main table :is(th, td):last-child { padding-right: var(--tk-in); }
+/* Header rows stay in view: the panel's own scroller from 768 px, just under the sticky chrome on phones. Opaque so rows never show through. */
+#tk-main thead :is(th, td) { position: sticky; top: var(--tk-stuck, 0px); z-index: 5; background: var(--color-g900); }
+@media (min-width: 768px) { #tk-main thead :is(th, td) { top: 0; } }
+/* Phones: wide tables scroll sideways with the name column held at the left and a fade at the right edge saying more columns exist. */
+@media (max-width: 767.98px) {
+  .tk-scroll { overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent); }
+  .tk-scroll::-webkit-scrollbar { display: none; }
+  .tk-scroll :is(th, td):first-child { position: sticky; left: 0; z-index: 4; background: var(--color-void); }
+  .tk-scroll thead :is(th, td):first-child { z-index: 6; background: var(--color-g900); }
+}
+/* Signal names show at least 18 characters before truncating. */
+.tk-name { min-width: 20ch; }
+.tk-cap { display: inline-block; min-width: 1.5em; padding: 0 .25em; border: 1px solid var(--color-g500); font-family: var(--sys-text-code-family); font-size: .75rem; line-height: 1.4; text-align: center; color: var(--color-ink); }

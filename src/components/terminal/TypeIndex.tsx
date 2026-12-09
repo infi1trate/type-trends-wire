@@ -4,16 +4,16 @@ import { useQuery } from "@tanstack/react-query";
 import { familyHistoryQuery, sparkQuery, typeIndexQuery, type FamilyRow } from "@/lib/data";
 import { computeBand } from "@/lib/bands";
 import { Info } from "./Info";
-import { BandTag, Delta, Empty, Loading, PanelHeader, QueryBar, Seg } from "./primitives";
+import { BandTag, Delta, Empty, Hd, Loading, PanelHeader, QueryBar, Seg } from "./primitives";
 import { Sparkline } from "@/components/chartkit";
 import { CsvScope } from "@/components/dataview/CopyCsv";
 
-const CATS = ["ALL", "SANS", "SERIF", "DISPLAY", "HAND", "MONO"] as const;
+const CATS = ["ALL", "SANS", "SERIF", "DISPLAY", "HANDWRITING", "MONO"] as const;
 const CAT_MAP: Record<string, string> = {
-  SANS: "sans-serif", SERIF: "serif", DISPLAY: "display", HAND: "handwriting", MONO: "monospace",
+  SANS: "sans-serif", SERIF: "serif", DISPLAY: "display", HANDWRITING: "handwriting", MONO: "monospace",
 };
 const catShort = (c: string) =>
-  ({ "sans-serif": "SANS", serif: "SERIF", display: "DISP", handwriting: "HAND", monospace: "MONO" })[c.toLowerCase()] ??
+  ({ "sans-serif": "SANS", serif: "SERIF", display: "DISPLAY", handwriting: "HANDWRITING", monospace: "MONO" })[c.toLowerCase()] ??
   c.toUpperCase().slice(0, 5);
 const SORTS = ["RISING 7D", "RISING 28D", "FALLING 28D", "TRENDING NOW"] as const;
 const PAGE = 50;
@@ -69,14 +69,14 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
   return (
     <section ref={section} className="flex min-h-0 flex-1 flex-col" aria-label="Type index">
       <PanelHeader
-        title={compact ? "TYPE INDEX" : "F2 SUPPLY · GOOGLE FONTS POPULARITY"}
+        title={compact ? "TYPE INDEX" : "GOOGLE FONTS POPULARITY · SUPPLY SIDE"}
         g="p-type-index"
         meta={data?.latest ? <>SUPPORTING · SNAPSHOT {data.latest} · {data.rows.length} FAMILIES</> : null}
       />
       {!compact && (
         <div className="flex flex-col gap-2 border-b border-rule p-3 lg:flex-row lg:items-center">
           <Seg label="Category" options={CATS} value={cat} onChange={setCat} />
-          <Seg label="Sort" options={SORTS} value={sort} onChange={setSort} />
+          <Seg label="Sort" options={SORTS} value={sort} onChange={setSort} render={o => o.replace(/ (\d+)D$/, " · $1 DAYS")} />
           <QueryBar label="Filter by family name" placeholder="FILTER FAMILY" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       )}
@@ -87,19 +87,19 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
       ) : !data || data.rows.length === 0 ? (
         <Empty why={voiced("terminal.typeIndex.1")} />
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <CsvScope><table className="w-full border-collapse text-body">
+        <div className="min-h-0 flex-1 md:overflow-auto">
+          <CsvScope><div className="tk-scroll md:contents"><table className="w-full border-collapse text-body max-md:min-w-[560px]">
             <thead>
               <tr>
                 <th scope="col" className={`${th} text-right`}>RANK<Info g="rank" /></th>
                 <th scope="col" className={`${th} text-left`}>FAMILY<Info g="family" /></th>
-                {!compact && <th scope="col" className={`${th} text-left ${hideSm}`}>CAT<Info g="category" /></th>}
-                {!compact && <th scope="col" className={`${th} text-center ${hideSm}`}>VF<Info g="variable" /></th>}
-                <th scope="col" className={`${th} text-right ${hideSm}`}>POP Δ7D<Info g="pop-7d" /></th>
-                <th scope="col" className={`${th} text-right`}>{compact ? "Δ28D" : "POP Δ28D"}<Info g="pop-28d" /></th>
-                <th scope="col" className={`${th} text-right`}>TRND<Info g="trending" /></th>
+                {!compact && <th scope="col" className={`${th} text-left ${hideSm}`} data-csv="CATi"><Hd>CATEGORY<Info g="category" /></Hd></th>}
+                {!compact && <th scope="col" className={`${th} text-center ${hideSm}`} data-csv="VFi"><Hd>VARIABLE<Info g="variable" /></Hd></th>}
+                <th scope="col" className={`${th} text-right ${hideSm}`} data-csv="POP Δ7Di"><Hd>RANK CHANGE · 7 DAYS<Info g="pop-7d" /></Hd></th>
+                <th scope="col" className={`${th} text-right`} data-csv={compact ? "Δ28Di" : "POP Δ28Di"}><Hd>RANK CHANGE · 28 DAYS<Info g="pop-28d" /></Hd></th>
+                <th scope="col" className={`${th} text-right`} data-csv="TRNDi"><Hd>TRENDING RANK<Info g="trending" /></Hd></th>
                 {!compact && <th scope="col" className={`${th} text-left`}>STAGE<Info g="stage" /></th>}
-                <th scope="col" className={`${th} text-left ${hideSm}`}>28D<Info g="sparkline-28d" /></th>
+                <th scope="col" className={`${th} text-left ${hideSm}`} data-csv="28Di"><Hd>LAST 28 DAYS<Info g="sparkline-28d" /></Hd></th>
               </tr>
             </thead>
             <tbody>
@@ -125,7 +125,7 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
                 </tr>
               ))}
             </tbody>
-          </table></CsvScope>
+          </table></div></CsvScope>
           {!compact && pages > 1 && (
             <div className="label flex items-center justify-between border-b border-rule p-3 text-g500">
               <button className="h-10 px-2 hover:text-ink disabled:opacity-40 md:h-8" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>◀ PREV</button>
@@ -181,7 +181,7 @@ function Drawer({ row, latest, onClose }: { row: FamilyRow; latest: string; onCl
         <dl className="grid grid-cols-4 border-b border-rule">
           {[
             ["POP", `#${row.popularity_rank}`],
-            ["TRND", `#${row.trending_rank}`],
+            ["TRENDING RANK", `#${row.trending_rank}`],
             ["Δ7D", <Delta key="7" v={full.delta7} />],
             ["Δ28D", <Delta key="28" v={full.delta28} />],
           ].map(([k, v], i) => (

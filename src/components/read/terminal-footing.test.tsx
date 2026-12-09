@@ -55,7 +55,7 @@ describe("Terminal footing", () => {
     expect(r.getByRole("tab", { name: "COLOR" }).tabIndex).toBe(-1);
     fireEvent.click(r.getByRole("tab", { name: "COLOR" }));
     expect(select).toHaveBeenCalledWith("color");
-    fireEvent.click(r.getByRole("button", { name: "Keys" }));
+    fireEvent.click(r.getByRole("button", { name: /^Keys/ }));
     expect(keys).toHaveBeenCalledOnce();
   });
   it("both terminal consumers use the shared header and no fixed phone keys", () => {

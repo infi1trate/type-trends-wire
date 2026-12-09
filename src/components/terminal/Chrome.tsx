@@ -11,14 +11,15 @@ import { LibraryTicker } from "./Library";
 import { PartBoundary } from "@/components/read/Later";
 
 /** Current section's tabs; the existing glossary is the one Keys reference. */
-export function TabRow({ active, onSelect, onKeys }: { active: PanelId; onSelect: (p: PanelId) => void; onKeys: () => void }) {
+/** From 768 px the button opens the keys sheet; below it there is no keyboard, so it reads Glossary and opens the glossary. */
+export function TabRow({ active, onSelect, onKeys, onGlossary = onKeys }: { active: PanelId; onSelect: (p: PanelId) => void; onKeys: () => void; onGlossary?: () => void }) {
   const tabs = tabsIn(sectionOf(active)), tab = tabOf(active);
-  return <div className="flex min-h-11 items-stretch border-b border-rule bg-void">
+  return <div className="tk-edge flex min-h-11 items-stretch border-b border-rule bg-void">
     <div role="tablist" aria-label={`${sectionById(sectionOf(active)).label} tabs`} className="no-scrollbar flex min-w-0 flex-1 overflow-x-auto">
       {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} onClick={() => onSelect(t.id)}
-        className={`label min-h-11 shrink-0 px-3 ${tab === t.id ? "text-ink underline decoration-highlight decoration-2 underline-offset-4" : "text-g500 hover:text-ink"}`}>{t.label}</button>)}
+        className={`tk-tab label min-h-11 shrink-0 ${tab === t.id ? "text-ink underline decoration-highlight decoration-2 underline-offset-4" : "text-g500 hover:text-ink"}`}>{t.label}</button>)}
     </div>
-    <button type="button" className="label min-h-11 shrink-0 px-3 text-ink hover:underline" onClick={onKeys} title="Open the glossary (?)">Keys</button>
+    <button type="button" data-keys-button="" className="label min-h-11 shrink-0 pl-3 text-ink hover:underline" onClick={() => (typeof window !== "undefined" && window.matchMedia?.("(max-width: 767.98px)").matches ? onGlossary() : onKeys())}><span className="max-md:hidden">Keys</span><span className="md:hidden">Glossary</span></button>
   </div>;
 }
 
@@ -32,7 +33,7 @@ export function Ticker() {
       return [...data.rows]
         .sort((a, b) => a.trending_rank - b.trending_rank)
         .slice(0, 12)
-        .map((r) => ({ t: r.family, d: null as number | null, extra: `TRND #${r.trending_rank}` }));
+        .map((r) => ({ t: r.family, d: null as number | null, extra: `TRENDING #${r.trending_rank}` }));
     }
     return [...movers]
       .sort((a, b) => b.delta7! - a.delta7!)

@@ -6,9 +6,9 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { storyQueueHeadQuery, storyQueueQuery } from "@/lib/data";
 import type { QueueHeadRow } from "@/lib/stories/view";
 import { AppLink } from "./AppLink";
+import { LocalTime } from "./LocalTime";
 import { Placeholder, ROW } from "@/components/read/Later";
 
-const hm = (iso: string) => `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
 const TABS: FormatFilter[] = ["all", "live", "updating", "explore", "read"];
 
 /** The front page's format filter as terminal tabs (arrow keys move between them; the panel below is the tab panel). */
@@ -70,7 +70,7 @@ export function StoryQueue({ focus }: { focus?: string | undefined }) {
           <span className="label text-g500 max-md:hidden">{s.type.replace("_", " ").toUpperCase()}</span>
           <span className="min-w-0 text-ink"><span className="label text-g500 md:hidden">{s.number != null ? <span className="text-ink">NO. {s.number} · </span> : null}{s.type.replace("_", " ").toUpperCase()} · </span><span className="group-hover:underline">{s.headline}</span>
             {s.state !== "published" && <span className="label mt-1 block text-g500">{s.state === "killed" ? "KILLED" : "HELD"} · {s.state === "killed" ? s.killReason ?? "by the editor" : s.reason}</span>}</span>
-          <span className="label col-start-2 text-g500 md:col-start-5"><time dateTime={s.at}>{hm(s.at)} UTC</time></span>
+          <span className="label col-start-2 text-g500 md:col-start-5"><LocalTime iso={s.at} form="day-time" /></span>
         </AppLink>
       </li>)}</ol>}
     </div>

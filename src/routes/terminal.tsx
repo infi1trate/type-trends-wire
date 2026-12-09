@@ -12,6 +12,7 @@ import { Glossary } from "@/components/terminal/Glossary";
 import { Methodology } from "@/components/terminal/Methodology";
 import { Button } from "@/components/ui/button";
 import { McpOverlay } from "@/components/terminal/McpOverlay";
+import { KeysSheet } from "@/components/terminal/KeysSheet";
 import { CrawlScopeProvider, Toggle } from "@/components/terminal/CrawlControls";
 import { CrawlPanel, InTheWild } from "@/components/terminal/CrawlPanels";
 import { Library } from "@/components/terminal/Library";
@@ -77,10 +78,10 @@ function Terminal() {
   const [sector, setSector] = useSectorLens(), mode = useModeToggle(), staff = !!useStaffKey();
   const setPanel = useCallback((p: ViewId) => { void navigate({ search: prev => ({ ...prev, panel: p, trait: undefined, story: undefined }) }); }, [navigate]);
   const [typeTab, setTypeTab] = useState("GOOGLE FONTS");
-  const [overlay, setOverlayRaw] = useState<null | "glossary" | "method" | "mcp" | "taste">(null);
+  const [overlay, setOverlayRaw] = useState<null | "glossary" | "method" | "mcp" | "taste" | "keys">(null);
   const [cmd, setCmd] = useState<string | undefined>(undefined);
   const [anchor, setAnchor] = useState<string | null>(null);
-  const setOverlay = useCallback((o: null | "glossary" | "method" | "mcp" | "taste") => {
+  const setOverlay = useCallback((o: null | "glossary" | "method" | "mcp" | "taste" | "keys") => {
     setOverlayRaw(o);
     if (o === null) { setAnchor(null); setCmd(undefined); if (/^#([mg]-|mcp$)/.test(window.location.hash)) history.replaceState(history.state, "", window.location.pathname + window.location.search); }
   }, []);
@@ -136,11 +137,11 @@ function Terminal() {
       <a href="#tk-main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-void focus:p-3">Skip to the panel</a>
       <div ref={stick} className="sticky top-0 z-30 shrink-0">
         <TerminalHeader active={view} onSelect={setPanel} onGlossary={() => setOverlay("glossary")} />
-        <TabRow active={view} onSelect={setPanel} onKeys={() => setOverlay("glossary")} />
+        <TabRow active={view} onSelect={setPanel} onKeys={() => setOverlay("keys")} onGlossary={() => setOverlay("glossary")} />
         <span className="sr-only" aria-live="polite" aria-atomic="true">{showingText(sector)}</span>
         <Ticker />
       </div>
-      <main id="tk-main" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none md:overflow-y-auto" aria-label={`${sectionById(section).label} section`}>
+      <main id="tk-main" tabIndex={-1} className="tk-body flex min-h-0 flex-1 flex-col focus:outline-none md:overflow-y-auto" aria-label={`${sectionById(section).label} section`}>
         {/* A panel whose read fails shows one retry line in the panel area; the bars, tabs, ticker and footer always stay. */}
         <PartBoundary className="p-3 text-g500" key={view}>
         <Wait>
@@ -171,9 +172,9 @@ function Terminal() {
         </Wait>
         </PartBoundary>
       </main>
-      <footer className="label flex min-h-6 shrink-0 items-center justify-between gap-2 border-t border-rule bg-g900 px-3 text-g500 md:h-[24px]">
+      <footer className="label flex min-h-6 shrink-0 items-center justify-between gap-2 border-t border-rule bg-g900 text-g500 tk-edge tk-foot md:h-[24px]">
         <span className="truncate max-md:hidden">DATA: GOOGLE FONTS API · <span className="normal-case">{BRAND_NAME}</span> CRAWLER · DESIGN RSS · HACKER NEWS</span>
-        <div className="flex shrink-0 flex-wrap items-center">
+        <div className="flex min-w-0 flex-wrap items-center md:shrink-0">
           <HealthLine />
           {staff && <Link to="/status" className="label inline-flex h-6 items-center px-2 text-ink hover:underline max-md:h-11">STATUS</Link>}
           <Button variant="link" aria-label="Open taste console" onClick={() => openConsole()} className="label h-6 px-2 text-ink max-md:h-11">/</Button>
@@ -187,6 +188,7 @@ function Terminal() {
       </footer>
       {overlay === "mcp" && <McpOverlay onClose={() => setOverlay(null)} />}
       {overlay === "taste" && <TasteConsole initialCommand={cmd ?? search.cmd} onClose={() => { setOverlay(null); if (search.cmd) void router.navigate({ href: window.location.pathname + window.location.search.replace(/([?&])cmd=[^&]*&?/, "$1").replace(/[?&]$/, ""), replace: true }); }} onLocal={onLocal} />}
+      {overlay === "keys" && <KeysSheet onClose={() => setOverlay(null)} onGlossary={() => setOverlay("glossary")} />}
       {overlay === "glossary" && <Glossary onClose={() => setOverlay(null)} focus={anchor} />}
       {overlay === "method" && <Methodology onClose={() => setOverlay(null)} focus={anchor} />}
     </div>

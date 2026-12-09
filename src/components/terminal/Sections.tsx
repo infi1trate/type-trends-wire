@@ -26,7 +26,7 @@ export function PatternsTab({ sector }: { sector: string }) {
   const { data } = useSuspenseQuery(patternsQuery(sector));
   const drawer = useSignalDrawer();
   return <section aria-label="Patterns" className="flex min-h-0 flex-1 flex-col md:overflow-y-auto">
-    <PanelHeader title="PATTERNS" g="o-pattern" meta={<>{data.patterns.length} · ≥{PATTERN_MIN_EXAMPLES} EXAMPLES</>} />
+    <PanelHeader title="LAYOUT PATTERNS · WITH EXAMPLES" g="o-pattern" meta={<>{data.patterns.length} · ≥{PATTERN_MIN_EXAMPLES} EXAMPLES</>} />
     {data.patterns.length ? <ul className="divide-y divide-rule">{data.patterns.map(p => <li key={p.key} className="grid grid-cols-1 gap-1 p-3 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
       <div className="min-w-0"><button type="button" onClick={() => drawer.open(p.key)} className="min-h-11 text-left text-ink hover:underline md:min-h-0">{p.name}</button> <DimTag d={p.dimension} /> <BasisChip basis={p.basis} />
         <p className="label mt-1 flex flex-wrap items-center gap-2 text-g500"><StageBadge stage={p.stage} /> MOMENTUM {p.momentum_index ?? "—"} · CONFIDENCE {p.confidence.toUpperCase()} · {p.examples} BRANDS</p></div>
@@ -43,7 +43,7 @@ export function StudiesTab() {
   const home = new Map(data.home.series.flatMap(x => x.studies).map(x => [x.slug, x]));
   const rows = data.rows.map(r => { const h = home.get(r.slug); return { r, h, cells: [studyLabel(r.number), h?.headline ?? r.question, h?.seriesTitle ?? seriesOf(r.series)?.title ?? r.series, r.status === "live" ? "LIVE" : "DRAFT", r.status === "live" ? "Passes on current data" : r.reason ?? "Its check does not pass yet", r.status !== "live" ? "–" : h?.written ? "WRITTEN" : "TEMPLATE", r.dataThrough ? dayText(r.dataThrough) : "–"] }; });
   return <section aria-label="Studies" className="flex min-h-0 flex-1 flex-col md:overflow-y-auto">
-    <PanelHeader title="STUDIES" g="s-studies" meta={<>{rows.filter(x => x.r.status === "live").length} LIVE · {rows.length} IN ALL · <Link to="/data" className="text-ink underline-offset-2 hover:underline">READ →</Link></>} />
+    <PanelHeader title="STUDIES · FROM THE STORED HISTORY" g="s-studies" meta={<>{rows.filter(x => x.r.status === "live").length} LIVE · {rows.length} IN ALL · <Link to="/data" className="text-ink underline-offset-2 hover:underline">READ →</Link></>} />
     <DataTable caption="Every study, its check and its text" head={["Study", "Headline", "Series", "Status", "Check", "Text", "Data through", "Data view"]}
       rows={rows.map(({ r, cells }) => [...cells, r.status === "live" ? <AppLink key="d" href={dataHref({ type: "study", id: r.slug })} className="text-ink underline underline-offset-2">DATA →</AppLink> : "–"])}
       csv={{ name: "studies", rows: rows.map(x => x.cells) }} />
