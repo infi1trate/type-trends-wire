@@ -55,16 +55,17 @@ export function useModeToggle() {
     // Own this one transition so a rapid second switch can skip it without an unhandled ready rejection.
     const motion = typeof document.startViewTransition === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const navigate = () => router.navigate({ href, viewTransition: false });
-    const transition = motion ? document.startViewTransition({ update: navigate, types: ["mode"] }) : null;
+    // Browsers that have view transitions but not the options form throw on it: they get the plain switch, never a dead one.
+    let transition: ViewTransition | null = null;
+    if (motion) { try { transition = document.startViewTransition({ update: navigate, types: ["mode"] }); } catch { transition = null; } }
     if (transition) { void transition.ready.catch(() => {}); void transition.finished.catch(() => {}); }
     void (transition ? transition.updateCallbackDone : navigate()).then(() => {
       if (obj && data) restoreReadScroll(loc.pathname);
       requestAnimationFrame(() => {
         const current = [...document.querySelectorAll<HTMLElement>('.shell-switch [aria-current="page"]')].find(a => a.getClientRects().length > 0);
         if (current) { current.focus({ preventScroll: true }); return; }
-        // On phones the switch lives in the disclosure; open it before returning focus.
-        document.querySelector<HTMLButtonElement>('.shell-menu[aria-expanded="false"]')?.click();
-        requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('.shell-switch [aria-current="page"]')].find(a => a.getClientRects().length > 0)?.focus({ preventScroll: true }));
+        // On phones the switch lives in the Menu sheet: focus lands on Menu and the sheet stays shut, so the new mode is not covered.
+        document.querySelector<HTMLButtonElement>(".shell-menu")?.focus({ preventScroll: true });
       });
     });
   }, [router, href, loc.pathname, loc.search]);
