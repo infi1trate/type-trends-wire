@@ -1,16 +1,19 @@
 // Snapshot texts for the seasonal check (promo.ts): headline, sub-headline and button labels, read anonymously from public lexicon fields.
 import type { supabaseAnon } from "./mcp/supabase";
 import { PROMO_COLS, promoTexts, seasonalEventIds } from "./promo";
+import { chunked, pooled } from "./pooled";
 
 type Db = ReturnType<typeof supabaseAnon>;
-/** Texts per snapshot id, 200 ids a request. */
+/** Texts per snapshot id, 200 ids a request, six requests at once (8 Dec 2026: they were read one after another, about 3 s of the
+ *  story build's load; same ids, same texts). */
 export async function snapshotTexts(db: Db, ids: (number | null | undefined)[]): Promise<Map<number, string[]>> {
   const want = [...new Set(ids.filter((x): x is number => typeof x === "number"))], out = new Map<number, string[]>();
-  for (let i = 0; i < want.length; i += 200) {
-    const { data, error } = await db.from("library_snapshots").select(`id,${PROMO_COLS}`).in("id", want.slice(i, i + 200));
+  const parts = await pooled(chunked(want, 200), 6, async part => {
+    const { data, error } = await db.from("library_snapshots").select(`id,${PROMO_COLS}`).in("id", part);
     if (error) throw error;
-    for (const r of (data ?? []) as unknown as { id: number; lx_h1?: unknown; lx_h2?: unknown; lx_ctas?: unknown }[]) out.set(r.id, promoTexts(r));
-  }
+    return (data ?? []) as unknown as { id: number; lx_h1?: unknown; lx_h2?: unknown; lx_ctas?: unknown }[];
+  });
+  for (const r of parts.flat()) out.set(r.id, promoTexts(r));
   return out;
 }
 /** Event ids whose change happened on a seasonal capture. Failures read as "not seasonal" so a page never breaks on the label. */
