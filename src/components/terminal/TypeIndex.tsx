@@ -65,7 +65,9 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
   const fams = useMemo(() => visible.map((r) => r.family), [visible]);
   const { data: spark } = useQuery(sparkQuery(fams, data?.latest ?? null));
 
-  const hideSm = "hidden md:table-cell";
+  // Phones keep rank, family, the 28-day change and the trending rank; tablets add category, the 7-day change and the stage; the
+  // variable flag and the 28-day line join from 1024 px. Every column fits its screen: nothing is cut off and nothing scrolls sideways.
+  const hideSm = "hidden md:table-cell", hideMd = "hidden lg:table-cell";
   return (
     <section ref={section} className="flex min-h-0 flex-1 flex-col" aria-label="Type index">
       <PanelHeader
@@ -88,18 +90,18 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
         <Empty why={voiced("terminal.typeIndex.1")} />
       ) : (
         <div className="min-h-0 flex-1 md:overflow-auto">
-          <CsvScope><div className="tk-scroll md:contents"><table className="w-full border-collapse text-body max-md:min-w-[560px]">
+          <CsvScope><div className="contents"><table className="w-full border-collapse text-body">
             <thead>
               <tr>
                 <th scope="col" className={`${th} text-right`}>RANK<Info g="rank" /></th>
                 <th scope="col" className={`${th} text-left`}>FAMILY<Info g="family" /></th>
                 {!compact && <th scope="col" className={`${th} text-left ${hideSm}`} data-csv="CATi"><Hd>CATEGORY<Info g="category" /></Hd></th>}
-                {!compact && <th scope="col" className={`${th} text-center ${hideSm}`} data-csv="VFi"><Hd>VARIABLE<Info g="variable" /></Hd></th>}
+                {!compact && <th scope="col" className={`${th} text-center ${hideMd}`} data-csv="VFi"><Hd>VARIABLE<Info g="variable" /></Hd></th>}
                 <th scope="col" className={`${th} text-right ${hideSm}`} data-csv="POP Δ7Di"><Hd>RANK CHANGE · 7 DAYS<Info g="pop-7d" /></Hd></th>
                 <th scope="col" className={`${th} text-right`} data-csv={compact ? "Δ28Di" : "POP Δ28Di"}><Hd>RANK CHANGE · 28 DAYS<Info g="pop-28d" /></Hd></th>
                 <th scope="col" className={`${th} text-right`} data-csv="TRNDi"><Hd>TRENDING RANK<Info g="trending" /></Hd></th>
-                {!compact && <th scope="col" className={`${th} text-left`}>STAGE<Info g="stage" /></th>}
-                <th scope="col" className={`${th} text-left ${hideSm}`} data-csv="28Di"><Hd>LAST 28 DAYS<Info g="sparkline-28d" /></Hd></th>
+                {!compact && <th scope="col" className={`${th} text-left ${hideSm}`}>STAGE<Info g="stage" /></th>}
+                <th scope="col" className={`${th} text-left ${hideMd}`} data-csv="28Di"><Hd>LAST 28 DAYS<Info g="sparkline-28d" /></Hd></th>
               </tr>
             </thead>
             <tbody>
@@ -114,14 +116,14 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
                   className="h-10 cursor-pointer border-b border-rule hover:bg-g900 focus-visible:bg-g900 md:h-8"
                 >
                   <td className="num px-2 text-g500">{r.popularity_rank}</td>
-                  <td className="truncate px-2 font-semibold text-ink">{r.family}</td>
+                  <td className="px-2 font-semibold text-ink md:truncate">{r.family}</td>
                   {!compact && <td className={`label px-2 text-g500 ${hideSm}`}>{catShort(r.category)}</td>}
-                  {!compact && <td className={`px-2 text-center text-ink ${hideSm}`}>{r.is_variable ? "●" : ""}</td>}
+                  {!compact && <td className={`px-2 text-center text-ink ${hideMd}`}>{r.is_variable ? "●" : ""}</td>}
                   <td className={`num px-2 ${hideSm}`}><Delta v={r.delta7} /></td>
                   <td className="num px-2"><Delta v={r.delta28} /></td>
                   <td className="num px-2 text-ink">{r.trending_rank}</td>
-                  {!compact && <td className="px-2"><BandTag band={r.band} /></td>}
-                  <td className={`px-2 ${hideSm}`}><Sparkline look="data" values={spark?.get(r.family)} label={r.family} /></td>
+                  {!compact && <td className={`px-2 ${hideSm}`}><BandTag band={r.band} /></td>}
+                  <td className={`px-2 ${hideMd}`}><Sparkline look="data" values={spark?.get(r.family)} label={r.family} /></td>
                 </tr>
               ))}
             </tbody>

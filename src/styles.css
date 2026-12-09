@@ -1480,8 +1480,9 @@ html:active-view-transition-type(cut)::view-transition-group(ed-main) { animatio
 .terminal-shell .shell-nav :is(a, button, select) { min-height: var(--tk-layout-tap); }
 @media (min-width: 1024px) {
   .terminal-shell .shell-sections > ul { overflow: visible; }
-  /* A small keycap left of its label (absolute, so no label moves): 10 px type, 1 px box, 4 px clear of the label. */
-  .terminal-shell .shell-key-hint { display: inline-block; position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%); font-family: var(--sys-text-code-family); font-size: 10px; line-height: 1; padding: 1px 1px; border: 1px solid currentColor; letter-spacing: 0; font-weight: 400; color: var(--sys-color-ink-muted); }
+  /* The key sits above its label's first letter (absolute, so no label moves). Beside the label it ran into the label before it:
+     the gap between two sections is narrower than a boxed "F2". 10 px type, no box. */
+  .terminal-shell .shell-key-hint { display: block; position: absolute; left: 0; top: 2px; font-family: var(--sys-text-code-family); font-size: 10px; line-height: 1; letter-spacing: .04em; font-weight: 400; color: var(--sys-color-ink-muted); }
 }
 @media (min-width: 768px) { .digest.terminal-shell #shell-sheet .shell-switch { display: none; } }
 /* The router's mode transition keeps the named header still and fades only the surface beneath it. */
@@ -1513,7 +1514,12 @@ html:active-view-transition-type(mode)::view-transition-new(ed-main) { animation
   .tk-scroll::-webkit-scrollbar { display: none; }
   .tk-scroll :is(th, td):first-child { position: sticky; left: 0; z-index: 4; background: var(--color-void); }
   .tk-scroll thead :is(th, td):first-child { z-index: 6; background: var(--color-g900); }
+  /* Inside a side-scroller a header row can only stick to the scroller, not the page: it sits at the table's top (with the page's
+     offset it floated over the rows, 122 px down). */
+  #tk-main .tk-scroll thead :is(th, td) { top: 0; }
 }
+/* A stacked header ("RANK CHANGE" over "7 DAYS") lines up with its column's numbers. */
+th.text-right .tk-hd2 { align-items: flex-end; }
 /* Signal names show at least 18 characters before truncating. */
 .tk-name { min-width: 20ch; }
 .tk-cap { display: inline-block; min-width: 1.5em; padding: 0 .25em; border: 1px solid var(--color-g500); font-family: var(--sys-text-code-family); font-size: .75rem; line-height: 1.4; text-align: center; color: var(--color-ink); }

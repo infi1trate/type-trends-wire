@@ -1,5 +1,5 @@
 import { line } from "@/lib/voice";
-import { forwardRef, type InputHTMLAttributes } from "react";
+import { Children, forwardRef, type InputHTMLAttributes } from "react";
 import type { Band } from "@/lib/bands";
 import { Info, StageBadge } from "./Info";
 
@@ -109,8 +109,17 @@ export function Seg<T extends string>({
 }
 
 /** A column header's label and its "i" button on one line; the header cell wraps between words before this pair. */
+/** A column header's words and its "i" button. The button never leaves the last word. A label written "WHAT · WHEN" stacks as two
+ *  lines (WHAT over WHEN), and any other label may wrap before its last word: long plain words must not make a table wider than its
+ *  screen (after phase 2's renames the Google Fonts table lost its last four columns off the right edge at 768 px). */
 export function Hd({ children }: { children: React.ReactNode }) {
-  return <span className="inline-flex items-center whitespace-nowrap">{children}</span>;
+  const kids = Children.toArray(children), first = kids[0], glue = "inline-flex items-center whitespace-nowrap";
+  if (typeof first === "string") {
+    const text = first.trim(), dot = text.indexOf(" · "), sp = text.lastIndexOf(" ");
+    if (dot > 0) return <span className="tk-hd2 inline-flex flex-col"><span className="whitespace-nowrap">{text.slice(0, dot)}</span><span className={glue}>{text.slice(dot + 3)}{kids.slice(1)}</span></span>;
+    if (sp > 0) return <span>{text.slice(0, sp + 1)}<span className={glue}>{text.slice(sp + 1)}{kids.slice(1)}</span></span>;
+  }
+  return <span className={glue}>{children}</span>;
 }
 
 export function PanelHeader({ title, meta, g }: { title: string; meta?: React.ReactNode; g?: string }) {

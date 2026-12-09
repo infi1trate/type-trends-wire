@@ -80,4 +80,4 @@ use the editor.
 
 - Elevation controls and nameplate values are generated from theme/system.ts; Containers and ButtonStates share line levels and native interaction semantics so specimens and pages cannot drift.
 
-- Read and Terminal share `read/ShellHeader.tsx`; Read markup stays unchanged and Terminal scopes that header to light tokens, so section, lens and mode-switch positions remain stable. Mode changes wrap navigation in one owned view transition (handling skipped transitions) and restore focus to the current visible switch half, opening the phone disclosure when needed.
+- Read and Terminal share `read/ShellHeader.tsx`; Read markup stays unchanged and Terminal scopes that header to light tokens, so section, lens and mode-switch positions remain stable. Mode changes wrap navigation in one owned view transition (handling skipped transitions) and restore focus to the current visible switch half; on a phone, where the switch lives in the Menu sheet, focus goes to the Menu button and the sheet stays shut.
