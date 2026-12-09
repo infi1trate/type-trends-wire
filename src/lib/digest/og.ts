@@ -2,6 +2,7 @@
 // a yellow card (double-stroke line, gumballs), Big Shoulders for the headline and figures, the drawn mark on pink. Same primitives
 // as the chart card, so the existing SVG serializer and pure-JS rasterizer draw it. Pure.
 import { chartPrims, fit, wrap, txt, vibesCard, VIBES, VIBES_CHART, D7, D9, CARD_HOST, type Prim } from "../chart/card";
+import { cardFrame, drawDeck, drawTitle, fitTitle } from "../share/scene";
 import type { Issue } from "./issue";
 import type { Edition } from "./edition";
 import { basisWord } from "../labels";
@@ -28,7 +29,16 @@ export function issueOgScene(i: Pick<Issue, "name" | "number" | "dates" | "cover
  * is the cover story's (so the picture matches the cover); otherwise the cover story's subject and number in type, never another story's.
  */
 export function editionOgScene(i: Pick<Edition, "name" | "number" | "dates" | "text" | "chart" | "cover">): { w: number; h: number; prims: Prim[] } {
-  const { w, h } = OG_SIZE, pad = 48, inner = w - pad * 2, pin = 24, prims: Prim[] = [{ k: "rect", x: 0, y: 0, w, h, fill: VIBES.bg }];
+  const { w, h } = OG_SIZE;
+  // An issue whose cover story has no chart: the written headline is the picture, as large as it fits (the share cards' layout),
+  // over the issue's own deck. Before 9 Dec 2026 this case drew the headline at 44 and left the rest of the card empty.
+  if (!(i.chart && i.chart.storyId === i.cover.id)) {
+    const f = cardFrame(w, h, `${i.name} · No. ${i.number} · ${i.dates.label}`, `${CARD_HOST}/digest`), deck = i.text.deck || null;
+    const t = fitTitle(i.text.headline, f.inner, lines => f.foot - f.top - (lines > 0 ? 22 + lines * 36 + 24 : 20), deck ? 2 : 0);
+    drawTitle(f.prims, t, f.top); drawDeck(f.prims, deck, t.deck, f.inner, f.foot);
+    return { w, h, prims: f.prims };
+  }
+  const pad = 48, inner = w - pad * 2, pin = 24, prims: Prim[] = [{ k: "rect", x: 0, y: 0, w, h, fill: VIBES.bg }];
   const lines = wrap(i.text.headline.toUpperCase(), 44, inner - pin * 2, 2, D9), plateH = 20 + 32 + lines.length * 50 + 24;
   prims.push({ k: "rect", x: pad, y: pad, w: inner, h: plateH, fill: VIBES.plate });
   prims.push(txt(pad + pin, pad + 18, fit(i.name.toUpperCase(), 22, inner / 2, D7), 22, D7, VIBES.bg));

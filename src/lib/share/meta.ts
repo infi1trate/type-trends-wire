@@ -11,4 +11,8 @@ export function withShare<M extends Meta>(image: string, meta: M[], alt?: string
     ...(alt ? [{ property: "og:image:alt", content: alt }] : []),
     { name: "twitter:card", content: "summary_large_image" }, { name: "twitter:image", content: url }];
 }
-export const shareImageFor = (kind: ShareKind, id: string) => sharePath(kind, id);
+/** Bumped when the cards are redrawn, so link previews and caches that keep a picture by its address fetch the new drawing (2 = large titles, 9 Dec 2026). */
+export const CARD_VERSION = 2;
+export const shareImageFor = (kind: ShareKind, id: string) => `${sharePath(kind, id)}?v=${CARD_VERSION}`;
+/** The front page's card under the day's own address: its lead changes daily, and a preview keeps the picture it first saw at an address. */
+export const frontShareImage = (now: Date = new Date()) => shareImageFor("front", now.toISOString().slice(0, 10));

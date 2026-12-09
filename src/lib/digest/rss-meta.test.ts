@@ -43,7 +43,7 @@ describe("share cards", () => {
     // E5: the head reads the issue's written text (headline and deck).
     const issue = issueModel(fixture())!, head = issueHead({ ...issue, text: { headline: issue.cover.headline, deck: issue.cover.standfirst ?? "" } }, "/digest/2026-W46");
     expect(head.meta[0]).toEqual({ title: "Subgrid Momentum, Dropbox Pivots, and the End of Maximalism — The Digest No. 1" });
-    expect(get(head.meta, "og:image")).toBe("https://slug.global/digest/2026-W46.png");
+    expect(get(head.meta, "og:image")).toBe("https://slug.global/digest/2026-W46.png?v=2");
     expect([get(head.meta, "og:image:width"), get(head.meta, "og:image:height")]).toEqual(["1200", "630"]);
     expect(get(head.meta, "og:url")).toBe("https://slug.global/digest/2026-W46");
     expect(get(head.meta, "twitter:card")).toBe("summary_large_image");

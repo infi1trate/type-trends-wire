@@ -8,7 +8,7 @@ import { SITE_URL } from "@/lib/site";
 import { FrontPageView } from "@/components/read/FrontView";
 import { DigestNotFound } from "@/components/digest/NotFound";
 import { BRAND_NAME, BRAND_LINE } from "@/lib/brand";
-import { withShare, shareImageFor } from "@/lib/share/meta";
+import { withShare, frontShareImage } from "@/lib/share/meta";
 import { AnnounceFirst } from "@/components/read/FirstPicture";
 import { firstPaint } from "@/lib/first-paint.iso";
 import { linkHeader } from "@/lib/first-paint";
@@ -45,7 +45,7 @@ export const Route = createFileRoute("/")({
   },
   headers: ({ loaderData }) => { const link = linkHeader(loaderData?.first); return link ? { Link: link } : undefined; },
   head: () => ({
-    meta: withShare(shareImageFor("front", "today"), [{ title: TITLE }, { name: "description", content: DESC }, { property: "og:title", content: TITLE }, { property: "og:description", content: DESC }, { property: "og:type", content: "website" }, { property: "og:url", content: SITE_URL }, { name: "twitter:card", content: "summary_large_image" }]),
+    meta: withShare(frontShareImage(), [{ title: TITLE }, { name: "description", content: DESC }, { property: "og:title", content: TITLE }, { property: "og:description", content: DESC }, { property: "og:type", content: "website" }, { property: "og:url", content: SITE_URL }, { name: "twitter:card", content: "summary_large_image" }]),
     links: [{ rel: "canonical", href: SITE_URL }, ...fontLinks()],
   }),
   component: Front,

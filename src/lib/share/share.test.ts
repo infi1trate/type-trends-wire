@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { shareScene, parseSharePath, sharePath, SHARE_SIZE } from "./scene";
-import { withShare } from "./meta";
-import { issueOgScene } from "../digest/og";
+import { shareScene, parseSharePath, sharePath, SHARE_SIZE, TITLE_LADDER, balanced, fitTitle, CARD_PAD } from "./scene";
+import { withShare, shareImageFor, frontShareImage, CARD_VERSION } from "./meta";
+import { issueOgScene, editionOgScene } from "../digest/og";
 import { auditOgScene } from "../agency/og";
 import { textWidth, type Prim } from "../chart/card";
 
@@ -22,7 +22,9 @@ function inside(scene: { w: number; h: number; prims: Prim[] }) {
 }
 /** Every drawn line is made of whole words of the source (a trailing "…" marks where it stopped). */
 function wholeWords(lines: string[], source: string) {
-  const words = new Set(source.toUpperCase().split(/\s+/)), lower = new Set(source.split(/\s+/));
+  // fit() drops trailing punctuation before its "…", so the word before a cut is compared without its comma.
+  const bare = (w: string) => w.replace(/[,;:·–—-]+$/, "");
+  const words = new Set(source.toUpperCase().split(/\s+/).flatMap(w => [w, bare(w)])), lower = new Set(source.split(/\s+/).flatMap(w => [w, bare(w)]));
   for (const l of lines) for (const w of l.replace(/…$/, "").split(/\s+/).filter(Boolean)) expect(words.has(w) || lower.has(w), `"${w}" in "${l}"`).toBe(true);
 }
 
@@ -33,9 +35,68 @@ describe("share cards", () => {
       expect({ w: s.w, h: s.h }).toEqual(SHARE_SIZE);
       inside(s);
       const t = texts(s.prims);
-      wholeWords(t.filter(x => x.size === 44).map(x => x.text), title);
-      wholeWords(t.filter(x => x.size === 28 && x.face === "text" && !x.text.includes("tracked")).map(x => x.text), LONG_DECK);
+      wholeWords(t.filter(x => x.face === "display" && x.weight === 900 && x.text !== "26%").map(x => x.text), title);
+      wholeWords(t.filter(x => x.size === 28 && x.face === "text" && !x.text.includes("tracked")).map(x => x.text.replace(/ to /g, " ")), LONG_DECK.replace(/ → /g, " "));
     });
+  // The owner's note on the first Weekly Slug (9 Dec 2026): the card was mostly empty pink with the headline at 44. The title is the picture now.
+  const titles = (prims: Prim[]) => texts(prims).filter(x => x.face === "display" && x.weight === 900);
+  const HEADLINES = ["The proof wall holds its ground", "Arc and Krea put type in the picture", "Groq trades its greys for reds", "Agents get headline billing", "Black Friday fits on a button", "Sale mode fits on a button"];
+  it("a published headline is drawn at 128 px, on two balanced lines, with its deck kept", () => {
+    for (const title of HEADLINES) {
+      const s = shareScene({ kicker: "Roundup · 2 Dec 2026", title, deck: "Type-only visuals are getting less common in consumer apps and AI.", path: "/stories/x" }), t = titles(s.prims);
+      expect(t.every(x => x.size === 128), title).toBe(true);
+      expect(t.length, title).toBeLessThanOrEqual(2);
+      expect(t.map(x => x.text).join(" "), title).toBe(title.toUpperCase());
+      if (t.length === 2) { const [a, b] = t.map(x => textWidth(x.text, 128, { face: "display", weight: 900 })); expect(Math.min(a!, b!) / Math.max(a!, b!), title).toBeGreaterThan(0.6); }
+      expect(texts(s.prims).some(x => x.face === "text"), title).toBe(true);
+      inside(s);
+    }
+  });
+  it("the title takes the largest size that fits and nothing it draws meets the deck, the figure or the foot", () => {
+    const cases: Parameters<typeof shareScene>[0][] = [
+      { kicker: "K", title: "Groq", deck: "Latest: Groq trades its greys for reds", figure: { value: "7", label: "confirmed moves on record for Groq" }, path: "/brands/groq.com" },
+      { kicker: "K", title: LONGEST_HEADLINE, deck: LONG_DECK, path: "/x" },
+      { kicker: "K", title: LONGEST_ANY, deck: LONG_DECK, path: "/x" },
+      { kicker: "K", title: LONGEST_ANY, deck: LONG_DECK, figure: { value: "26%", label: "of tracked homepages show it" }, path: "/x" },
+      { kicker: "K", title: "The live newsroom for how brands look and sound on the web", deck: null, path: "" },
+    ];
+    for (const c of cases) {
+      const s = shareScene(c), t = titles(s.prims).filter(x => x.text !== c.figure?.value), size = t[0]!.size, rung = TITLE_LADDER.find(r => r.size === size)!;
+      expect(t.every(x => x.size === size)).toBe(true);
+      expect(t.length).toBeLessThanOrEqual(rung.max);
+      const rects = s.prims.filter((p): p is Extract<Prim, { k: "rect" }> => p.k === "rect"), foot = Math.max(...rects.filter(r => r.h === 3).map(r => r.y));
+      const lastBase = Math.max(...t.map(x => x.y)) + size * 0.986, deckTop = Math.min(foot, ...texts(s.prims).filter(x => x.face === "text" && x.x === CARD_PAD).map(x => x.y)), card = rects.find(r => r.h > 100 && r.h < 200);
+      expect(lastBase, c.title).toBeLessThanOrEqual((card ? card.y : deckTop) - 8);
+      for (const x of texts(s.prims).filter(x => x.face === "text")) expect(x.y + 36, x.text).toBeLessThanOrEqual(foot);
+      inside(s);
+    }
+  });
+  it("a larger title is tried first, and two lines are balanced without changing a word", () => {
+    expect(fitTitle("Proof wall", 1088, () => 300, 2)).toMatchObject({ size: 128, lines: ["PROOF WALL"], deck: 2 });
+    expect(fitTitle("Proof wall", 1088, () => 60, 2).size).toBe(44);
+    expect(fitTitle("The proof wall holds its ground", 1088, d => (d === 2 ? 100 : 230), 2)).toMatchObject({ size: 128, deck: 1 });
+    expect(balanced(["THE PROOF WALL HOLDS ITS", "GROUND"], 128, 2000)).toEqual(["THE PROOF WALL", "HOLDS ITS GROUND"]);
+    expect(balanced(["ONE"], 128, 1088)).toEqual(["ONE"]);
+    expect(balanced(["A LINE THAT WAS", "CUT AT A WORD…"], 128, 1088)).toEqual(["A LINE THAT WAS", "CUT AT A WORD…"]);
+  });
+  it("a Digest issue without a chart draws its headline large over its own deck; with a chart it keeps the chart card", () => {
+    const base = { name: "The Digest", number: 4, dates: { label: "30 November – 6 December" }, text: { headline: "Sale mode fits on a button", deck: "Fishwife puts Black Friday on a button; Bose gives it the headline." }, cover: { id: "census:sale:2026-W49", number: 119, subject: "Sale mode" } };
+    const plain = editionOgScene({ ...base, chart: null } as never);
+    expect(titles(plain.prims).every(x => x.size === 128)).toBe(true);
+    expect(titles(plain.prims).map(x => x.text).join(" ")).toBe("SALE MODE FITS ON A BUTTON");
+    expect(texts(plain.prims).some(x => x.face === "text" && x.text.startsWith("Fishwife puts"))).toBe(true);
+    inside(plain);
+    const series = [{ q: "2026Q1", s: 0.1 }, { q: "2026Q2", s: 0.12 }, { q: "2026Q3", s: 0.14 }];
+    const charted = editionOgScene({ ...base, chart: { storyId: base.cover.id, name: "Sale mode", series } } as never);
+    expect(titles(charted.prims).every(x => x.size === 44)).toBe(true);
+    // A chart that belongs to another story is not the cover's picture: the headline is.
+    expect(titles(editionOgScene({ ...base, chart: { storyId: "other", name: "x", series } } as never).prims).every(x => x.size === 128)).toBe(true);
+  });
+  it("card addresses carry the drawing's version, and the front page's carries the day", () => {
+    expect(shareImageFor("story", "move:1")).toBe(`/share/story/move%3A1.png?v=${CARD_VERSION}`);
+    expect(frontShareImage(new Date("2026-12-09T14:00:00Z"))).toBe(`/share/front/2026-12-09.png?v=${CARD_VERSION}`);
+    expect(parseSharePath("front/2026-12-09.png")).toEqual({ kind: "front", id: "2026-12-09", format: "png" });
+  });
   it("the existing Digest and audit drawers hold the longest title and brand", () => {
     inside(auditOgScene([LONGEST_BRAND, "businessinsider.com", "teenage.engineering", "a.co", "b.co", "c.co"], "2026-11-16"));
     const issue = { cover: { headline: LONGEST_HEADLINE, lead: null, card: null }, name: "The Digest", number: 1, dates: { label: "9–15 Nov 2026" }, dataThrough: "15 Nov 2026" };

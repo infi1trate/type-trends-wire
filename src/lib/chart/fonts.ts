@@ -4,12 +4,12 @@
 import { FACE_ADVANCES, FACE_ASCENT, GLYPH_ADVANCE, GLYPH_ASCENT, GLYPH_CHARS } from "./glyphs.gen";
 
 export type Face = "mono" | "display" | "text";
-export type TextSize = 22 | 28 | 44 | 96;
+export type TextSize = 22 | 28 | 44 | 96 | 128;
 export type TextWeight = 400 | 600 | 700 | 900;
 /** The atlases that exist, per face and weight (each face is drawn at its optical size). */
 export const FACE_SIZES: Record<Face, Partial<Record<TextWeight, readonly TextSize[]>>> = {
   mono: { 400: [22, 28, 44, 96], 600: [22, 28, 44, 96] },
-  display: { 700: [22, 28, 44], 900: [44, 96] },
+  display: { 700: [22, 28, 44], 900: [44, 96, 128] },
   text: { 400: [22, 28] },
 };
 export const hasAtlas = (face: Face, weight: TextWeight, size: TextSize) => (FACE_SIZES[face][weight] ?? []).includes(size);

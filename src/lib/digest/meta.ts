@@ -1,4 +1,5 @@
 // Head tags for Digest and explainer pages: canonical on SITE_URL, og/twitter cards with absolute images. Pure.
+import { CARD_VERSION } from "../share/meta";
 import { SITE_URL, DIGEST_NAME } from "../site";
 import type { Edition } from "./edition";
 import type { TraitPage } from "./trait";
@@ -18,7 +19,7 @@ const card = (title: string, description: string, url: string, image: string, w:
 /** `path` is the page's own path (/digest or /digest/<week>); the image is always the issue's 1200×630 card. */
 export function issueHead(i: Pick<Edition, "name" | "number" | "week" | "dates"> & { text: Pick<Edition["text"], "headline" | "deck"> }, path: string, specimenLinks: { rel: string; href: string }[] = []) {
   const url = `${SITE_URL}${path}`, title = `${i.text.headline} — ${i.name} No. ${i.number}`, desc = (i.text.deck || `${i.name} No. ${i.number}, ${i.dates.label}.`).slice(0, 300);
-  return { meta: card(title, desc, url, `${SITE_URL}/digest/${i.week}.png`, 1200, 630, "article"), links: [{ rel: "canonical", href: url }, rss, ...fontLinks(), ...specimenLinks] };
+  return { meta: card(title, desc, url, `${SITE_URL}/digest/${i.week}.png?v=${CARD_VERSION}`, 1200, 630, "article"), links: [{ rel: "canonical", href: url }, rss, ...fontLinks(), ...specimenLinks] };
 }
 export function traitHead(p: Pick<TraitPage, "key" | "name" | "dimension" | "definition" | "stage" | "share" | "momentum">) {
   // Canonical is the signal page (/signals/<key>); the share image stays at the open /trait/<key>.png path.
