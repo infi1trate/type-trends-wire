@@ -12,14 +12,19 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/tanstack/vite";
+import { treeStamp } from "./scripts/tree-stamp.mjs";
 
-// N5 · the short commit this build is made from (src/lib/build-stamp.ts; GET /api/public/health returns it as `build`).
+// N5 · the short commit this build is made from (src/lib/build-stamp.ts; GET /api/public/health returns it as `build`),
+// or, where the build host cannot name a commit, a stamp of the source tree itself.
 const commit = (() => {
   for (const k of ["SLUG_BUILD", "GITHUB_SHA", "CF_PAGES_COMMIT_SHA", "WORKERS_CI_COMMIT_SHA", "VERCEL_GIT_COMMIT_SHA", "COMMIT_REF", "SOURCE_COMMIT"]) {
     const v = process.env[k]?.trim();
     if (v && /^[0-9a-f]{7,40}$/i.test(v)) return v.slice(0, 7);
   }
-  try { return execSync("git rev-parse --short=7 HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return "unknown"; }
+  try { const v = execSync("git rev-parse --short=7 HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); if (/^[0-9a-f]{7,40}$/i.test(v)) return v.slice(0, 7); } catch { /* no git on this build host */ }
+  // 8 Dec 2026 · a build host with neither (the health endpoint answered "unknown") still gets a stamp a release can be checked by:
+  // seven hex digits of a hash over src/ (scripts/tree-stamp.mjs; `node scripts/tree-stamp.mjs` prints the same on a checkout).
+  try { return treeStamp(fileURLToPath(new URL(".", import.meta.url))); } catch { return "unknown"; }
 })();
 
 // C1 · the generated MCP route files import the toolkit's TanStack handlers statically; this points that one import at a lazy wrapper
