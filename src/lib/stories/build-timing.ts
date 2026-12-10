@@ -3,7 +3,9 @@
 export const LOAD_PHASES = ["runs", "events", "checks", "wire", "sites_history", "texts", "census", "quiet", "steady", "rebrands"] as const;
 // record_checks, existing, plan, why, census_record, after_store (lines, numbers, kept crops, retirements, folds, re-reads, pitches) and desks
 // are the steps between load and sheets that the finish row did not name before (30 Nov: 11.7 s total, about 6 s named).
-export const BUILD_PHASES = ["load", ...LOAD_PHASES, "record_checks", "calls", "existing", "candidates", "plan", "why", "census_record", "store", "after_store", "after_lines", "after_numbers", "after_kept_crops", "after_retire", "after_folds", "after_reread", "after_pitches", "desks", "sheets", "writer"] as const;
+// texts_snap / texts_calls / texts_carousel are the three reads inside "texts" (10 Dec: texts stayed at 3–4 s after the pooling that
+// fixed "steady"; which of the three is slow was not known).
+export const BUILD_PHASES = ["load", ...LOAD_PHASES, "texts_snap", "texts_calls", "texts_carousel", "record_checks", "calls", "existing", "candidates", "plan", "why", "census_record", "store", "after_store", "after_lines", "after_numbers", "after_kept_crops", "after_retire", "after_folds", "after_reread", "after_pitches", "desks", "sheets", "writer"] as const;
 export type BuildPhase = (typeof BUILD_PHASES)[number];
 export type BuildTiming = { ms: Partial<Record<BuildPhase, number>>; open: BuildPhase[]; first: Partial<Record<BuildPhase, number>>; clock: () => number;
   /** 1 Dec · checks_judged / checks_reused / rebrands_judged / rebrands_reused, and the ids judged this build (to stamp). */ counts?: Record<string, number>; judged?: number[]; judgedAt?: string };

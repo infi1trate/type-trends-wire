@@ -88,7 +88,13 @@ describe("share cards", () => {
     inside(plain);
     const series = [{ q: "2026Q1", s: 0.1 }, { q: "2026Q2", s: 0.12 }, { q: "2026Q3", s: 0.14 }];
     const charted = editionOgScene({ ...base, chart: { storyId: base.cover.id, name: "Sale mode", series } } as never);
-    expect(titles(charted.prims).every(x => x.size === 44)).toBe(true);
+    // Since 10 Dec the chart version shares the frame: the headline at 96 or more, then the chart on its card, nothing past the foot.
+    expect(titles(charted.prims).every(x => x.size >= 96)).toBe(true);
+    expect(titles(charted.prims).map(x => x.text).join(" ")).toBe("SALE MODE FITS ON A BUTTON");
+    const chartCard = charted.prims.filter((p): p is Extract<Prim, { k: "rect" }> => p.k === "rect").find(r => r.h >= 150 && r.h < 300 && r.w > 1000);
+    expect(chartCard).toBeTruthy();
+    expect(Math.max(...titles(charted.prims).map(x => x.y + x.size * 0.986))).toBeLessThan(chartCard!.y - 40);
+    inside(charted);
     // A chart that belongs to another story is not the cover's picture: the headline is.
     expect(titles(editionOgScene({ ...base, chart: { storyId: "other", name: "x", series } } as never).prims).every(x => x.size === 128)).toBe(true);
   });

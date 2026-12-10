@@ -338,10 +338,10 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const joinedAt = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.panel_since as string]));
   const history = (await import("../panel")).sinceJoined(historyRows, joinedAt).map(e => ({ ...e, sector: sectorOf.get(e.domain) ?? null })), events = history.filter(e => e.detected_at >= since);
   const textsP = Promise.all([
-    timed(T, "texts", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]))),
-    timed(T, "texts", async () => (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({}))),
+    timed(T, "texts", () => timed(T, "texts_snap", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])))),
+    timed(T, "texts", () => timed(T, "texts_calls", async () => (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({})))),
     // E2c: snapshots whose first screen is a carousel (a failure reads as none: changes are judged as before).
-    timed(T, "texts", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>())),
+    timed(T, "texts", () => timed(T, "texts_carousel", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>()))),
   ]);
   const h = new Map(now_.map(r => [r.domain, r]));
   const dec = <W extends { title: string; excerpt: string | null }>(w: W): W => ({ ...w, title: decodeEntities(w.title), excerpt: w.excerpt ? decodeEntities(w.excerpt) : null });

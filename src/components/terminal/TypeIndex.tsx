@@ -76,10 +76,11 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
         meta={data?.latest ? <>SUPPORTING · SNAPSHOT {data.latest} · {data.rows.length} FAMILIES</> : null}
       />
       {!compact && (
-        <div className="flex flex-col gap-2 border-b border-rule p-3 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-2 border-b border-rule p-3 lg:flex-row lg:flex-wrap lg:items-center">
           <Seg label="Category" options={CATS} value={cat} onChange={setCat} />
           <Seg label="Sort" options={SORTS} value={sort} onChange={setSort} render={o => o.replace(/ (\d+)D$/, " · $1 DAYS")} />
-          <QueryBar label="Filter by family name" placeholder="FILTER FAMILY" value={q} onChange={(e) => setQ(e.target.value)} />
+          {/* The filter keeps room for its own words: where the two button rows leave it less than 16rem (1024 px) it takes the next line. */}
+          <div className="flex min-w-0 flex-1 lg:min-w-[16rem]"><QueryBar label="Filter by family name" placeholder="FILTER FAMILY" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         </div>
       )}
       {isLoading ? (
@@ -93,8 +94,8 @@ export function TypeIndex({ compact = false, onOpenFull }: { compact?: boolean; 
           <CsvScope><div className="contents"><table className="w-full border-collapse text-body">
             <thead>
               <tr>
-                <th scope="col" className={`${th} text-right`}>RANK<Info g="rank" /></th>
-                <th scope="col" className={`${th} text-left`}>FAMILY<Info g="family" /></th>
+                <th scope="col" className={`${th} text-right`}><Hd>RANK<Info g="rank" /></Hd></th>
+                <th scope="col" className={`${th} text-left`}><Hd>FAMILY<Info g="family" /></Hd></th>
                 {!compact && <th scope="col" className={`${th} text-left ${hideSm}`} data-csv="CATi"><Hd>CATEGORY<Info g="category" /></Hd></th>}
                 {!compact && <th scope="col" className={`${th} text-center ${hideMd}`} data-csv="VFi"><Hd>VARIABLE<Info g="variable" /></Hd></th>}
                 <th scope="col" className={`${th} text-right ${hideSm}`} data-csv="POP Δ7Di"><Hd>RANK CHANGE · 7 DAYS<Info g="pop-7d" /></Hd></th>
