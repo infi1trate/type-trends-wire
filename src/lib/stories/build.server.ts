@@ -274,8 +274,11 @@ const pages = <T,>(f: (from: number, to: number) => PromiseLike<{ data: T[] | nu
 
 export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming }): Promise<BuildInput> {
   const T = o.timing;
-  const { supabaseAnon } = await import("../mcp/supabase");
-  const db = supabaseAnon(), now = o.now ?? Date.now(), since = new Date(now - o.days * 864e5).toISOString();
+  const { supabaseAnon, newRequestMeter } = await import("../mcp/supabase");
+  // Roadmap 3 · how many reads one load makes and how many were out at once (the host sends six at a time). Stored as load_requests and
+  // load_most_at_once in the run row: the carousel and rebrands reads took the same 3 s in every build, which reads as waiting, not work.
+  const meter = T ? newRequestMeter() : undefined;
+  const db = supabaseAnon(meter ? { meter } : {}), now = o.now ?? Date.now(), since = new Date(now - o.days * 864e5).toISOString();
   // Real runs, newest first: the latest three (tiers read the two before the latest) plus the gap partner for shifts and crossovers.
   // Story build room · nothing below waits for what it does not read: library_events is read once (every viewport; its desktop part is the
   // build's events, load-plan.ts desktopOf), and the checks (6 s of 12 at 566 brands) and the census start at once beside the other reads.
@@ -359,6 +362,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     return got.filter(x => !x.steady).map(x => ({ field: x.field, scope: x.scope, changed: x.changed, both: x.both }));
   })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; }));
   const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
+  if (T && meter) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most };
   return {
     unsteady,
     now: new Date(now).toISOString(), events, history, runs,
