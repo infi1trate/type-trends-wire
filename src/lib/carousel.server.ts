@@ -2,6 +2,7 @@
 // never breaks on the label (the engine then judges the change as before).
 import type { supabaseAnon } from "./mcp/supabase";
 import { carouselEventIds, inheritedCarousel, type FlagCapture } from "./carousel";
+import { chunked, pooled } from "./pooled";
 
 type Db = ReturnType<typeof supabaseAnon>;
 /** Snapshot ids on a carousel, 200 ids a request. A live capture with no `hero_carousel` key takes the value of the nearest later flagged
@@ -30,16 +31,21 @@ export async function carouselSnapshots(db: Db, ids: (number | null | undefined)
       for (const r of (data ?? []) as { domain: string }[]) if (asked.has(r.domain)) flagged.add(r.domain);
       if (!data || data.length < 1000) break;
     }
-    const domains = [...flagged];
-    for (let i = 0; i < domains.length; i += 25) {
+    // The flagged brands' captures, 25 brands a read, six reads at once (pooled.ts). This whole function was the story build's "texts"
+    // phase (3.1 s on average, 10–11 Dec 2026; the snapshot texts took 0.5 s and the stored calls 0.3 s), and inside it these reads and
+    // the scan above ran one request after another. Which of the two is the longer was not measured; the scan pages by offset and stays.
+    const parts = await pooled(chunked([...flagged], 25), 6, async group => {
+      const got: FlagCapture[] = [];
       for (let off = 0; ; off += 1000) {
         const { data, error } = await db.from("library_snapshot_fields").select("id,domain,page_type,viewport,captured_at,source,hc:hero_carousel")
-          .in("domain", domains.slice(i, i + 25)).eq("source", "live").gt("captured_at", from).not("hero_carousel", "is", null).order("id").range(off, off + 999);
+          .in("domain", group).eq("source", "live").gt("captured_at", from).not("hero_carousel", "is", null).order("id").range(off, off + 999);
         if (error) throw error;
-        for (const r of (data ?? []) as unknown as Row[]) keyed.push({ id: r.id, page: page(r), at: r.captured_at, flag: flag(r) });
+        for (const r of (data ?? []) as unknown as Row[]) got.push({ id: r.id, page: page(r), at: r.captured_at, flag: flag(r) });
         if (!data || data.length < 1000) break;
       }
-    }
+      return got;
+    });
+    for (const part of parts) keyed.push(...part);
   }
   // Archive captures never inherit (their page key is their own id).
   return inheritedCarousel(rows.map(r => ({ id: r.id, page: r.source === "live" ? page(r) : `archive|${r.id}`, at: r.captured_at, flag: flag(r) })), keyed);
