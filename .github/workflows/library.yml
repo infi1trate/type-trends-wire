@@ -49,7 +49,9 @@ jobs:
       - run: npm ci
       - uses: actions/cache@v4
         with: { path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('crawler/package-lock.json') }}" }
-      - run: npx playwright install --with-deps chromium
+      # 13 Dec 2026, 1:22 pm ET: the day's one scheduled run died here in a second, on a 403 from a package mirror that has nothing
+      # to do with the crawl (apt update failed). Three tries, half a minute apart.
+      - run: for i in 1 2 3; do npx playwright install --with-deps chromium && exit 0; echo "browser install failed (try $i)"; sleep 30; done; exit 1
       # The hourly slices skip the test suite; the daily and weekly runs keep it.
       - if: github.event.schedule != '41 * * * *'
         run: npm test

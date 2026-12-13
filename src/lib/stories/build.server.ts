@@ -203,9 +203,9 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
     const due = !deps.unnumbered || numbersDue({ unnumbered: un, inserted, editsMoved: o.after?.editsMoved ?? true });
     numbersMark?.("unnumbered", total);
     if (T && deps.unnumbered && last?.target === "stories") T.counts = { ...T.counts, numbers_unnumbered_head_ms: Math.round(last.ms), numbers_unnumbered_body_ms: Math.max(0, Math.round(total - last.ms)), numbers_unnumbered_out_before: outBefore ?? 0 };
-    // TEMPORARY (13 Dec, step D; remove once read): the identical read once more. If this one is fast, the first one's 2 s is time booked
-    // from before it (the build's own computing); if it is also about 2 s, the request itself is slow at the database API.
-    if (T && deps.unnumbered) { const t1 = clock(); await deps.unnumbered().catch(() => true); T.counts = { ...T.counts, numbers_unnumbered_again_ms: clock() - t1 }; }
+    // 13 Dec, 3:31 pm ET · answered: the identical read asked a second time straight after took 115 ms against 2,107 ms for the first
+    // (job_runs 49070). So the request is not slow; about 2 s of something before it is booked on it. At 2:01 pm, when the numbering
+    // did not run, the same 2.2 s sat on the next request instead (story_reviews). What that time is has not been measured.
     return due ? deps.assignNumbers!(numbersMark) : 0;
   }, 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
