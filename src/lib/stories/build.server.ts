@@ -288,6 +288,8 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   // build's events, load-plan.ts desktopOf), and the checks (6 s of 12 at 566 brands) and the census start at once beside the other reads.
   // A failed read still fails the build when it is awaited (fail closed); the early catch only keeps an unawaited failure from escaping.
   const early = <X,>(p: Promise<X>) => { p.catch(() => undefined); return p; };
+  // Roadmap 3 · the source tables' print and the stored inputs (two requests, never fail; without them every input is computed as before).
+  const storeP = o.admin ? import("./build-inputs.server").then(m => m.readBuildStore(o.admin)) : import("./build-inputs.server").then(m => m.NO_STORE);
   const allEventsP = early(timed(T, "events", () => pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never)));
   // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
   // build (fail closed: no change reaches a story unchecked).
@@ -362,7 +364,16 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     const needs = steadyNeeds(c);
     if (!needs.length || !c.pair) return [];
     const { steadyFor } = await import("./steady.server");
-    const got = await steadyFor(db, needs, sectorOf, c.pair.earlier.at, c.pair.latest.at);
+    // Roadmap 3 · steadiness is computed once per pair of forecast runs, panel and state of the captures and their tags (a tag row can
+    // be re-stamped after its run, so the tables' write counts are part of the key), not once per build: about 60 requests before.
+    // No print, no stored row or another print: computed now (never read as "steady"), by run when the database has the function.
+    const [{ sources, stored }, { inputPrint, reusable, steadyInOrder }, { stableHash }] = await Promise.all([storeP, import("./build-inputs"), import("../stable-json")]);
+    const print = inputPrint("steady", sources, { early: c.pair.earlier.at, late: c.pair.latest.at, needs: needs.map(n => `${n.field}|${n.scope}`).sort(), panel: await stableHash([...sectorOf].sort((a, b) => a[0].localeCompare(b[0]))) });
+    const hit = stored.get("steady"), kept = reusable(hit, print) ? steadyInOrder<import("./steady").Steadiness>(hit.value, needs) : null;
+    if (T) T.counts = { ...T.counts, steady_stored: kept ? 1 : 0 };
+    const old = () => steadyFor(db, needs, sectorOf, c.pair!.earlier.at, c.pair!.latest.at);
+    const got = kept ?? await (sources ? steadyFor(db as never, needs, sectorOf, c.pair.earlier.at, c.pair.latest.at, { byRun: true }).catch(old) : old());
+    if (!kept && print && o.admin) await (await import("./build-inputs.server")).saveBuildInput(o.admin, "steady", print, got);
     return got.filter(x => !x.steady).map(x => ({ field: x.field, scope: x.scope, changed: x.changed, both: x.both }));
   })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; }));
   const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
@@ -441,7 +452,7 @@ export async function priorStories(admin: Admin): Promise<import("./voice-guide"
 export function dbDeps(admin: Admin, withAi = true, /** Roadmap 3 · the build's meter; `admin` is then the build's own metered client. */ meter?: import("../mcp/supabase").RequestMeter): BuildDeps {
   const shareBases = (runId: number, keys: string[], scopes: string[]) => shareBasesOn(runId, keys, scopes, meter);
   return {
-    load: meter ? o => loadInput({ ...o, meter, admin }) : loadInput,
+    load: o => loadInput({ ...o, admin, ...(meter ? { meter } : {}) }),
     existing: async since => {
       const { applyEdits } = await import("./edits");
       const rows = await pages<import("./edits").StoredStory>((f, t) => admin.from("stories").select("id,type,status,reason,score,components,why_ran,kicker,headline,deck,facts,why_line,why_model,why_at,sector,signal_keys,domains,evidence,source_ids,basis,happened_at,created_at").gte("happened_at", since).order("id").range(f, t) as never, 1000);

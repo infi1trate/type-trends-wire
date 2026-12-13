@@ -1,6 +1,7 @@
 # Roadmap 3 · phase 1 · the story build makes fewer requests (13 Dec)
 - [x] Step A: every request counted on every client, ms per target, slowest, the unnumbered read split in three (c459785; not published)
-- [ ] Step B: steadiness stored per pair of forecast runs — waits on migration approval (story_build_inputs, story_build_sources, story_build_readings)
+- [x] Step B code and tests: steadiness stored per pair of forecast runs, read by run on a miss (inert until the migration is applied: falls back to the old read)
+- [ ] Step B migration: story_build_inputs, story_build_sources(), story_build_readings() — shown to Brandon 13 Dec, waits on his approval
 - [ ] Step C: stored capture-based inputs re-read only when their source moved; one request per input when re-read; rebrands without all wire and fonts — waits on the same approval and on step A's first live numbers
 - [ ] Step D: the 2 s wait in unnumberedPublished — waits on step A's numbers from a published build
 - [ ] Tests: same request count at 566 and 5,660 brands; old path and new path give the same BuildInput

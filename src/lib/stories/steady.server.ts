@@ -4,7 +4,7 @@
 import { chunked, pooled } from "../pooled";
 import { AI_FIELDS, fieldValue, steadiness, type AiField, type FieldReading, type Readings, type Steadiness } from "./steady";
 
-type Db = { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Db = { from: (t: string) => any; rpc?: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const CHUNK = 150;
 type Snap = { id: number; domain: string; captured_at: string };
 type Tag = { snapshot_id: number; created_at: string; tags: Record<string, unknown> | null; carried_from?: string | null };
@@ -53,11 +53,31 @@ export async function runReadings(db: Db, domains: readonly string[], runs: read
   }
   return out;
 }
-/** Steadiness of the given (field, scope) pairs between two runs. `sites` maps each active domain to its sector. */
-export async function steadyFor(db: Db, pairs: readonly { field: AiField; scope: string }[], sites: ReadonlyMap<string, string>, early: string, late: string): Promise<Steadiness[]> {
+/** Roadmap 3 · the same readings from the database's own choice (`story_build_readings(p_at)`: one row per homepage, the newest usable
+ *  fresh reading at or before the run), one request per 1,000 homepages per run whatever the number of captures. `runReadings` above
+ *  asks one request per 150 homepages and one per 150 captures (about 60 requests at 566 brands, more every week). Every homepage is
+ *  returned; the caller reads only the ones it asks about, as before. */
+export const READINGS_PAGE = 1000;
+export async function runReadingsByRun(db: Db, runs: readonly string[]): Promise<Map<string, Readings>> {
+  const got = await Promise.all(runs.map(async at => {
+    const m = new Map<string, Partial<Record<AiField, FieldReading>>>();
+    for (let f = 0; ; f += READINGS_PAGE) {
+      const r = await db.rpc("story_build_readings", { p_at: at }).order("domain").range(f, f + READINGS_PAGE - 1);
+      if (r.error) throw r.error;
+      const rows = (r.data ?? []) as { domain: string; captured_at: string; tags: Record<string, unknown> }[];
+      for (const row of rows) { const x: Partial<Record<AiField, FieldReading>> = {}; for (const fl of AI_FIELDS) { const v = fieldValue(row.tags, fl); if (v != null) x[fl] = { value: v, at: row.captured_at }; } m.set(row.domain, x); }
+      if (rows.length < READINGS_PAGE) break;
+    }
+    return [at, m] as const;
+  }));
+  return new Map(got);
+}
+/** Steadiness of the given (field, scope) pairs between two runs. `sites` maps each active domain to its sector. `byRun`: read through
+ *  `runReadingsByRun` (the story build, once the database has the function); default the chunked reads. */
+export async function steadyFor(db: Db, pairs: readonly { field: AiField; scope: string }[], sites: ReadonlyMap<string, string>, early: string, late: string, o: { byRun?: boolean } = {}): Promise<Steadiness[]> {
   if (!pairs.length) return [];
   const scopes = new Set(pairs.map(p => p.scope)), inScope = (d: string) => scopes.has("all") || scopes.has(sites.get(d) ?? "");
   const domains = [...sites.keys()].filter(inScope);
-  const rs = await runReadings(db, domains, [early, late]);
+  const rs = o.byRun && db.rpc ? await runReadingsByRun(db, [early, late]) : await runReadings(db, domains, [early, late]);
   return pairs.map(p => steadiness(p.field, p.scope, domains.filter(d => p.scope === "all" || sites.get(d) === p.scope), rs.get(early)!, rs.get(late)!));
 }
