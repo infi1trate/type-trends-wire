@@ -125,19 +125,27 @@ export async function checksOnce<E extends Ev>(events: E[], io: OnceIO<E>, now: 
 /** Roadmap 3 · what `story_build_checks` knows of these changes: the newest stored verdict (unmarked), the stored marks, and the newest
  *  live capture of each change's page after `since` (none asked when `since` is null). One request per 1,000 changes. */
 export type ChecksNow = { base: Map<number, Check>; marks: Map<number, Record<string, Mark>>; newest: Map<number, string> };
+/** The starts of the 1,000-row pages that hold at most `rows` rows (none for no rows). */
+export const knownPages = (rows: number): number[] => Array.from({ length: Math.ceil(Math.max(0, rows) / 1000) }, (_, i) => i * 1000);
+/** How many pages of one function are asked for at once when their number is known beforehand (the host sends six requests at a time). */
+export const PAGES_AT_ONCE = 4;
 export async function checksNow(db: Db, ids: number[], since: string | null): Promise<ChecksNow> {
   const out: ChecksNow = { base: new Map(), marks: new Map(), newest: new Map() }, want = [...new Set(ids)];
   if (!want.length) return out;
-  for (let f = 0; ; f += 1000) {
+  // 13 Dec, 5:01 pm ET: a build after a crawl computed the rebrands afresh in 7.5 s (3.3 s before the functions) and ran out of time;
+  // its pages went one after another although only 16 of the six lanes' requests were ever out. The function answers one row per
+  // change at most, so the number of pages is known before asking: they go up to PAGES_AT_ONCE at a time (same requests, fewer waits).
+  type Row = { event_id: number; verdict: StoredVerdict | null; pass_fields: string[] | null; fields: unknown; marks: { field: string; kind: Mark["kind"]; reason: string }[] | null; newest_capture: string | null };
+  const { bounded } = await import("./stories/load-plan");
+  const pages = await bounded(knownPages(want.length), PAGES_AT_ONCE, async f => {
     const { data, error } = await (db as unknown as Rpc).rpc("story_build_checks", { p_ids: want, ...(since ? { p_since: since } : {}) }).order("event_id").range(f, f + 999);
     if (error) throw error;
-    const rows = (data ?? []) as { event_id: number; verdict: StoredVerdict | null; pass_fields: string[] | null; fields: unknown; marks: { field: string; kind: Mark["kind"]; reason: string }[] | null; newest_capture: string | null }[];
-    for (const r of rows) {
-      if (r.verdict != null) out.base.set(r.event_id, { verdict: r.verdict, pass: r.pass_fields ?? [], fields: (r.fields ?? {}) as Check["fields"] });
-      if (Array.isArray(r.marks) && r.marks.length) out.marks.set(r.event_id, Object.fromEntries(r.marks.map(m => [m.field, { kind: m.kind, reason: m.reason }])));
-      if (r.newest_capture) out.newest.set(r.event_id, r.newest_capture);
-    }
-    if (rows.length < 1000) break;
+    return (data ?? []) as Row[];
+  });
+  for (const rows of pages) for (const r of rows) {
+    if (r.verdict != null) out.base.set(r.event_id, { verdict: r.verdict, pass: r.pass_fields ?? [], fields: (r.fields ?? {}) as Check["fields"] });
+    if (Array.isArray(r.marks) && r.marks.length) out.marks.set(r.event_id, Object.fromEntries(r.marks.map(m => [m.field, { kind: m.kind, reason: m.reason }])));
+    if (r.newest_capture) out.newest.set(r.event_id, r.newest_capture);
   }
   return out;
 }

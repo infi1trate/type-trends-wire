@@ -42,8 +42,14 @@ async function sidesChunked(db: Db, ids: number[]): Promise<SideIn[]> {
 }
 /** Roadmap 3 · the same sides from `story_build_sides`, a request per 1,000 captures. */
 async function sidesByFn(db: Db, ids: number[]): Promise<SideIn[]> {
-  const rows = ids.length ? await seq<Record<string, unknown>>((f, t) => (db as unknown as Rpc).rpc("story_build_sides", { p_ids: ids }).order("id").range(f, t)) : [];
-  return rows.map(r => sideOf(r, r["tags"] as Record<string, unknown> | null));
+  // One row per capture id at most, so the pages are known beforehand and go side by side (integrity.server.ts, knownPages).
+  const { knownPages, PAGES_AT_ONCE } = await import("./integrity.server"), { bounded } = await import("./stories/load-plan");
+  const pages = await bounded(knownPages(ids.length), PAGES_AT_ONCE, async f => {
+    const { data, error } = await (db as unknown as Rpc).rpc("story_build_sides", { p_ids: ids }).order("id").range(f, f + 999);
+    if (error) throw error;
+    return (data ?? []) as Record<string, unknown>[];
+  });
+  return pages.flat().map(r => sideOf(r, r["tags"] as Record<string, unknown> | null));
 }
 /** Roadmap 3 · which of the families these sides name are Google families (one request), instead of the whole catalogue. */
 async function googleByFn(db: Db, snaps: SideIn[]): Promise<Set<string>> {
