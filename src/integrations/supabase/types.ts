@@ -4481,6 +4481,28 @@ export type Database = {
         }
         Relationships: []
       }
+      story_build_inputs: {
+        Row: {
+          at: string
+          key: string
+          print: NonNullable<Json>
+          value: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          at?: string
+          key: string
+          print: NonNullable<Json>
+          value: NonNullable<Json>
+        }
+        Update: {
+          at?: string
+          key?: string
+          print?: NonNullable<Json>
+          value?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       story_edits: {
         Row: {
           action: string
@@ -7013,6 +7035,15 @@ export type Database = {
       spend_facts: { Args: Record<PropertyKey, never>; Returns: Json }
       spend_status: { Args: Record<PropertyKey, never>; Returns: Json }
       spend_week_facts: { Args: Record<PropertyKey, never>; Returns: Json }
+      story_build_readings: {
+        Args: { p_at: string }
+        Returns: {
+          captured_at: string
+          domain: string
+          tags: Json
+        }[]
+      }
+      story_build_sources: { Args: Record<PropertyKey, never>; Returns: Json }
       story_picture_choices: {
         Args: { p_ids: string[] }
         Returns: {
