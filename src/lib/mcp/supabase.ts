@@ -6,10 +6,17 @@ function configuredEnv(names: string[]): string | undefined {
 }
 /** Counts the requests a client makes and the most that were out at once. The hosted runtime sends six at a time for one incoming
  *  request, so "most at once" above six means the rest were waiting. For jobs that want to know what their reads cost. */
-export type RequestMeter = { requests: number; most: number; out: number };
-export const newRequestMeter = (): RequestMeter => ({ requests: 0, most: 0, out: 0 });
+export type RequestMeter = { requests: number; most: number; out: number; /** Requests per table, view or function (the last part of the REST path). */ by: Record<string, number> };
+export const newRequestMeter = (): RequestMeter => ({ requests: 0, most: 0, out: 0, by: {} });
+/** What a REST request reads: "library_events" from …/rest/v1/library_events?…, "rpc:name" for a function, "other" when it is neither. */
+export function requestTarget(input: unknown): string {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as { url?: string } | null)?.url ?? "";
+  const m = /\/rest\/v1\/(rpc\/)?([A-Za-z0-9_]+)/.exec(url);
+  return m ? `${m[1] ? "rpc:" : ""}${m[2]}` : "other";
+}
 export function meteredFetch(m: RequestMeter, inner: typeof fetch = fetch): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const target = requestTarget(input); m.by[target] = (m.by[target] ?? 0) + 1;
     m.requests++; m.out++; if (m.out > m.most) m.most = m.out;
     try { return await inner(input, init); } finally { m.out--; }
   }) as typeof fetch;

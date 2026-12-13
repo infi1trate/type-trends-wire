@@ -1,6 +1,6 @@
 // The request meter counts what a client sends and the most that were out at once (Roadmap 3: what a job's reads cost).
 import { describe, it, expect } from "vitest";
-import { meteredFetch, newRequestMeter } from "./supabase";
+import { meteredFetch, newRequestMeter, requestTarget } from "./supabase";
 
 describe("meteredFetch", () => {
   it("counts every request, tracks the most out at once, and comes back to zero", async () => {
@@ -18,5 +18,15 @@ describe("meteredFetch", () => {
     const m = newRequestMeter(), f = meteredFetch(m, (async () => { throw new Error("down"); }) as unknown as typeof fetch);
     await expect(f("https://x")).rejects.toThrow("down");
     expect(m).toMatchObject({ requests: 1, out: 0, most: 1 });
+  });
+  it("counts requests by what they read", async () => {
+    const m = newRequestMeter(), f = meteredFetch(m, (async () => new Response("ok")) as unknown as typeof fetch);
+    await f("https://p.supabase.co/rest/v1/library_events?select=id&order=id");
+    await f(new URL("https://p.supabase.co/rest/v1/library_events?select=id&offset=500"));
+    await f("https://p.supabase.co/rest/v1/rpc/library_state");
+    await f("https://p.supabase.co/auth/v1/user");
+    expect(m.by).toEqual({ library_events: 2, "rpc:library_state": 1, other: 1 });
+    expect(requestTarget({ url: "https://p.supabase.co/rest/v1/forecasts?run_id=eq.18" })).toBe("forecasts");
+    expect(requestTarget(null)).toBe("other");
   });
 });

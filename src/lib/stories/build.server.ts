@@ -362,7 +362,9 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     return got.filter(x => !x.steady).map(x => ({ field: x.field, scope: x.scope, changed: x.changed, both: x.both }));
   })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; }));
   const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
-  if (T && meter) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most };
+  // 13 Dec: 146 requests a load, up to 30 out at once on six lanes: the load's 6.8 s is those requests queueing. req_<table> says
+  // which reads make them (Roadmap 3, phase 1: fewer requests).
+  if (T && meter) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most, ...Object.fromEntries(Object.entries(meter.by).map(([k, n]) => [`req_${k}`, n])) };
   return {
     unsteady,
     now: new Date(now).toISOString(), events, history, runs,
