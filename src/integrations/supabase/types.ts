@@ -7035,6 +7035,46 @@ export type Database = {
       spend_facts: { Args: Record<PropertyKey, never>; Returns: Json }
       spend_status: { Args: Record<PropertyKey, never>; Returns: Json }
       spend_week_facts: { Args: Record<PropertyKey, never>; Returns: Json }
+      story_build_captures: {
+        Args: {
+          p_after?: number
+          p_domains: string[]
+          p_limit?: number
+          p_tag_domains: string[]
+        }
+        Returns: {
+          captured_at: string
+          check_fields: Json
+          domain: string
+          id: number
+          page_type: string
+          tags: Json
+          viewport: string
+        }[]
+      }
+      story_build_carousel: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+        }[]
+      }
+      story_build_checks: {
+        Args: { p_ids: number[]; p_since?: string }
+        Returns: {
+          event_id: number
+          fields: Json
+          marks: Json
+          newest_capture: string
+          pass_fields: string[]
+          verdict: string
+        }[]
+      }
+      story_build_google_fonts: {
+        Args: { p_families: string[] }
+        Returns: {
+          family: string
+        }[]
+      }
       story_build_readings: {
         Args: { p_at: string }
         Returns: {
@@ -7043,7 +7083,35 @@ export type Database = {
           tags: Json
         }[]
       }
+      story_build_sides: {
+        Args: { p_ids: number[] }
+        Returns: {
+          accent: string
+          archive_url: string
+          bg: string
+          body: string
+          captured_at: string
+          h1: string
+          hero_media: string
+          id: number
+          lx_ctas: Json
+          lx_h1: string
+          lx_h2: Json
+          palette: Json
+          tags: Json
+          theme: string
+        }[]
+      }
       story_build_sources: { Args: Record<PropertyKey, never>; Returns: Json }
+      story_build_texts: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+          lx_ctas: Json
+          lx_h1: string
+          lx_h2: Json
+        }[]
+      }
       story_picture_choices: {
         Args: { p_ids: string[] }
         Returns: {
