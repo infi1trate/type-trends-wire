@@ -96,7 +96,7 @@ export type BuildDeps = {
 export type BuildOptions = { dev?: boolean; days?: number; allRuns?: boolean; budgetMs?: number; aiPerBuild?: number; realRunIds?: number[]; now?: () => number;
   /** U4 · the desk asking now: a run that writes nothing, whose pitch answers say "would run" instead of "ran". */ pitchDry?: boolean;
   /** When the writer must stop starting calls (absolute ms); default the build's own budget. */ writeDeadline?: number;
-  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; /** after-store.ts · the build is settled (inputs unchanged since parts last all ran ok). */ after?: { pitch?: number | null; editsMoved?: boolean; settled: boolean; lastWireDrops: string | null }; writerPerBuild?: number; writeLimit?: number };
+  /** Story build room · where the time goes (filled as the build runs; read on a time-out too). */ timing?: BuildTiming; /** Roadmap 3 · counts every request the build makes, on every client (its own; never a process-wide one). */ meter?: import("../mcp/supabase").RequestMeter; /** after-store.ts · the build is settled (inputs unchanged since parts last all ran ok). */ after?: { pitch?: number | null; editsMoved?: boolean; settled: boolean; lastWireDrops: string | null }; writerPerBuild?: number; writeLimit?: number };
 export type BuildResult = { ok: true; /** after-store.ts · every part that ran succeeded; which ran; the news-refusal print pitches read. */ after_ok?: boolean; after_ran?: string[]; wire_drops?: string; /** P2 · stage changes and crossovers recorded as "more homepages read, not a change" (never built). */ more_read?: string[]; desks?: ReviewSummary; sheets?: number; checks_recorded?: number; retired_reread?: number; pitched?: number; skipped?: "dev" | "held"; kept_crops?: number; retired_reversed?: number; folded?: number; considered: number; inserted: number; published: number; held: number; why_lines: number; timed_out: boolean; news_kept: number; news_dropped: number; news_drops?: import("./candidates").NewsDrops; numbered?: number; plan?: Planned[]; texts?: Pick<WriteResult, "written" | "checked" | "calls" | "skipped"> & { rows?: WriteResult["rows"] } };
 
 /** N2 · a story the engine would run is stored held, awaiting review: standards, then the editor in chief, release it through the door.
@@ -196,8 +196,12 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   // part took 3.2 to 7.2 s on live builds, and the next step is to see which read waits.
   const numbersMark: StepMark | undefined = T ? (k, ms) => { T.counts = { ...T.counts, [`numbers_${k}_ms`]: ms }; } : undefined;
   const numbered = await part("numbers", run.numbers && !!deps.assignNumbers, async () => {
-    const t0 = clock(), due = !deps.unnumbered || numbersDue({ unnumbered: await deps.unnumbered(), inserted, editsMoved: o.after?.editsMoved ?? true });
-    numbersMark?.("unnumbered", clock() - t0);
+    // 13 Dec · this one read waits about 2 s on live builds and takes 2 ms in the database. Where the wait is: how many of the build's
+    // requests were still out when it was called (six lanes), then fetch → headers, then headers → parsed body.
+    const t0 = clock(), outBefore = o.meter?.out, un = deps.unnumbered ? await deps.unnumbered() : true, total = clock() - t0, last = o.meter?.last;
+    const due = !deps.unnumbered || numbersDue({ unnumbered: un, inserted, editsMoved: o.after?.editsMoved ?? true });
+    numbersMark?.("unnumbered", total);
+    if (T && deps.unnumbered && last?.target === "stories") T.counts = { ...T.counts, numbers_unnumbered_head_ms: Math.round(last.ms), numbers_unnumbered_body_ms: Math.max(0, Math.round(total - last.ms)), numbers_unnumbered_out_before: outBefore ?? 0 };
     return due ? deps.assignNumbers!(numbersMark) : 0;
   }, 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
@@ -272,12 +276,12 @@ const HIST = "domain,quarter,sector,captured_at,theme,h1_family,webfont,h1_track
 /** Story build room · range reads go three pages side by side (same rows, same order, same 50,000 cap: load-plan.ts). */
 const pages = <T,>(f: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 500) => pagesSideBySide<T>(f, size);
 
-export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming }): Promise<BuildInput> {
-  const T = o.timing;
+export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming; /** Roadmap 3 · the build's meter (every client) and its own service-role client. */ meter?: import("../mcp/supabase").RequestMeter; admin?: Admin }): Promise<BuildInput> {
+  const T = o.timing, B = o.meter, withB = B ? { meter: B } : {};
   const { supabaseAnon, newRequestMeter } = await import("../mcp/supabase");
   // Roadmap 3 · how many reads one load makes and how many were out at once (the host sends six at a time). Stored as load_requests and
   // load_most_at_once in the run row: the carousel and rebrands reads took the same 3 s in every build, which reads as waiting, not work.
-  const meter = T ? newRequestMeter() : undefined;
+  const meter = T ? newRequestMeter(B) : B;
   const db = supabaseAnon(meter ? { meter } : {}), now = o.now ?? Date.now(), since = new Date(now - o.days * 864e5).toISOString();
   // Real runs, newest first: the latest three (tiers read the two before the latest) plus the gap partner for shifts and crossovers.
   // Story build room · nothing below waits for what it does not read: library_events is read once (every viewport; its desktop part is the
@@ -288,7 +292,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
   // build (fail closed: no change reaches a story unchecked).
   const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => {
-    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev);
+    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev, undefined, o.admin as never);
     if (T) T.judgedAt = at;
     if (T) { T.judged = r.judged; T.counts = { ...T.counts, checks_judged: r.judged.length, checks_reused: r.reused, rebrands_judged: 0, rebrands_reused: 0 }; }
     return r.checks;
@@ -300,13 +304,13 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const pair = comparisonPair(realRuns.map(r => ({ id: r.id, at: r.computed_at, step: r.step })));
   const inWindow = realRuns.filter(r => r.computed_at >= since), pick = o.allRuns ? realRuns.slice(0, inWindow.length + 1) : realRuns.slice(0, 3);
   const chosen = [...new Map([...pick, ...realRuns.filter(r => r.id === pair?.earlier.id)].map(r => [r.id, r])).values()].sort((a, b) => a.id - b.id);
-  const runs: RunRows[] = await Promise.all(chosen.map(async r => ({ id: r.id, at: r.computed_at, step: r.step, rows: (await (await import("../forecast-rows.server")).forecastRunRows(r.id)).map(x => ({ ...x, present: Array.isArray(x.present) ? x.present : [], sites: typeof x.sites === "number" ? x.sites : null, usable: typeof x.usable === "number" ? x.usable : null })) })));
+  const runs: RunRows[] = await Promise.all(chosen.map(async r => ({ id: r.id, at: r.computed_at, step: r.step, rows: (await (await import("../forecast-rows.server")).forecastRunRows(r.id, withB)).map(x => ({ ...x, present: Array.isArray(x.present) ? x.present : [], sites: typeof x.sites === "number" ? x.sites : null, usable: typeof x.usable === "number" ? x.usable : null })) })));
   // P2b · the crossover rule reads the later run's stored quarters, only for the rows that pass every other crossover check.
   {
     const { context: ctxOf, crossoverQuarterNeeds } = await import("./candidates"), { forecastRowQuarters } = await import("../forecast-rows.server");
     const needs = crossoverQuarterNeeds(ctxOf({ now: new Date(now).toISOString(), runs, events: [], rebrands: [], alerts: [], wire: [], launches: [], sites: [], archive: [], trendsetters: [] }));
     for (const runId of [...new Set(needs.map(n => n.run))]) {
-      const got = await forecastRowQuarters(runId, needs.filter(n => n.run === runId)), run = runs.find(r => r.id === runId);
+      const got = await forecastRowQuarters(runId, needs.filter(n => n.run === runId), withB), run = runs.find(r => r.id === runId);
       for (const r of run?.rows ?? []) { const q = got.get(`${r.dimension}:${r.value}|${r.scope}`); if (q !== undefined) r.quarters = q; }
     }
   }
@@ -329,7 +333,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { captured_at: string | null; domain: string }>(db, HIST, { now: true }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { domain: string }>(db, HIST, { now: false }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", async (): Promise<{ data: { domain: string; rank: number }[] | null; error: unknown }> => { const latest = (await runsP).chosen.at(-1)?.id ?? null; return latest == null ? { data: [], error: null } : await db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"); }),
-    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows())),
+    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows(withB))),
   ]);
   for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
   const { runs } = await runsP;
@@ -349,7 +353,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const h = new Map(now_.map(r => [r.domain, r]));
   const dec = <W extends { title: string; excerpt: string | null }>(w: W): W => ({ ...w, title: decodeEntities(w.title), excerpt: w.excerpt ? decodeEntities(w.excerpt) : null });
   // W1b: the quiet change's inputs (a failure means no quiet candidates this build; everything else is unaffected).
-  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[]).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
+  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[], B).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
   // W3a Part E · the steadiness of each AI-read field a crossover or stage change would rest on, between the build's two runs (only
   // for the pairs that pass every other check). A failed read means none known this build (logged; the other rules still apply).
   const unsteadyP = timed(T, "steady", () => (async () => {
@@ -364,7 +368,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
   // 13 Dec: 146 requests a load, up to 30 out at once on six lanes: the load's 6.8 s is those requests queueing. req_<table> says
   // which reads make them (Roadmap 3, phase 1: fewer requests).
-  if (T && meter) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most, ...Object.fromEntries(Object.entries(meter.by).map(([k, n]) => [`req_${k}`, n])) };
+  if (T && meter && meter !== B) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most, ...Object.fromEntries(Object.entries(meter.by).map(([k, n]) => [`req_${k}`, n])) };
   return {
     unsteady,
     now: new Date(now).toISOString(), events, history, runs,
@@ -383,12 +387,12 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
 }
 /** W1b · confirmed icon and card changes of the window, the addresses of the captures non-home identity changes cite, and the wire from
  *  14 days before the window to now (anonymous reads). */
-async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = []): Promise<import("./quiet").QuietInput> {
+async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = [], meter?: import("../mcp/supabase").RequestMeter): Promise<import("./quiet").QuietInput> {
   const { QUIET_EVENT_TYPES, QUIET_PAGES, QUIET_WINDOW_DAYS } = await import("./quiet");
   const others = events.filter(e => QUIET_PAGES[e.page_type ?? ""] && QUIET_EVENT_TYPES[e.type]);
   const ids = [...new Set(others.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]).filter((x): x is number => typeof x === "number"))];
   const [assets, urls, wire] = await Promise.all([
-    import("../asset-changes.server").then(m => m.confirmedAssetChanges(days, now)),
+    import("../asset-changes.server").then(m => m.confirmedAssetChanges(days, now, meter ? { meter } : {})),
     ids.length ? db.from("library_snapshots").select("id,url").in("id", ids.slice(0, 500)).then(r => { if (r.error) throw r.error; return Object.fromEntries((r.data ?? []).map(x => [x.id as number, (x.url as string | null) ?? null])); }) : Promise.resolve({}),
     pages<WireIn>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never),
   ]);
@@ -434,9 +438,10 @@ export async function priorStories(admin: Admin): Promise<import("./voice-guide"
   for (let i = 0; i < rows.length; i += 200) { const { data: n } = await admin.from("story_numbers").select("story_id,number").in("story_id", rows.slice(i, i + 200).map(r => r.id)); for (const x of n ?? []) nums.set(x.story_id, x.number); }
   return rows.map(r => ({ id: r.id, number: nums.get(r.id) ?? null, headline: r.headline, at: r.happened_at, signal_keys: r.signal_keys ?? [], domains: r.domains ?? [], state: r.status }));
 }
-export function dbDeps(admin: Admin, withAi = true): BuildDeps {
+export function dbDeps(admin: Admin, withAi = true, /** Roadmap 3 · the build's meter; `admin` is then the build's own metered client. */ meter?: import("../mcp/supabase").RequestMeter): BuildDeps {
+  const shareBases = (runId: number, keys: string[], scopes: string[]) => shareBasesOn(runId, keys, scopes, meter);
   return {
-    load: loadInput,
+    load: meter ? o => loadInput({ ...o, meter, admin }) : loadInput,
     existing: async since => {
       const { applyEdits } = await import("./edits");
       const rows = await pages<import("./edits").StoredStory>((f, t) => admin.from("stories").select("id,type,status,reason,score,components,why_ran,kicker,headline,deck,facts,why_line,why_model,why_at,sector,signal_keys,domains,evidence,source_ids,basis,happened_at,created_at").gte("happened_at", since).order("id").range(f, t) as never, 1000);
@@ -500,11 +505,12 @@ export function dbDeps(admin: Admin, withAi = true): BuildDeps {
 }
 
 /** Count and base behind each share of the run (anonymous read of the forecast rows' stored quarters; see writer-facts.ts baseOf). */
-export async function shareBases(runId: number, keys: string[], scopes: string[]): Promise<Map<string, ShareBase>> {
+export const shareBases = (runId: number, keys: string[], scopes: string[]): Promise<Map<string, ShareBase>> => shareBasesOn(runId, keys, scopes);
+async function shareBasesOn(runId: number, keys: string[], scopes: string[], meter?: import("../mcp/supabase").RequestMeter): Promise<Map<string, ShareBase>> {
   const { supabaseAnon } = await import("../mcp/supabase"), { baseOf } = await import("./writer-facts");
   const split = keys.map(k => { const i = k.indexOf(":"); return [k.slice(0, i), k.slice(i + 1)] as const; }).filter(([d, v]) => d && v);
   if (!split.length) return new Map();
-  const { data, error } = await supabaseAnon().from("forecasts").select("dimension,value,scope,current_share,quarters:evidence->quarters").eq("run_id", runId)
+  const { data, error } = await supabaseAnon(meter ? { meter } : {}).from("forecasts").select("dimension,value,scope,current_share,quarters:evidence->quarters").eq("run_id", runId)
     .in("dimension", [...new Set(split.map(x => x[0]))]).in("value", [...new Set(split.map(x => x[1]))]).in("scope", scopes).limit(500);
   if (error) throw new Error("share_bases_failed");
   const want = new Set(keys), out = new Map<string, ShareBase>();
@@ -630,8 +636,9 @@ export async function buildStories(o: BuildOptions & { withAi?: boolean } = {}):
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   // N5 · a job hold on `stories` stops the build's publishing step (new stories, folds, retirements, numbers, written texts) so the
   // front page cannot change around a gated deploy; nothing is written and the next build after the release catches up.
-  if (await (await import("../newsroom/passes.server")).isHeld(supabaseAdmin, "stories")) return { ok: true, skipped: "held", considered: 0, inserted: 0, published: 0, held: 0, why_lines: 0, timed_out: false, news_kept: 0, news_dropped: 0 };
-  return runBuild(dbDeps(supabaseAdmin, o.withAi !== false), o);
+  const admin = o.meter ? (await import("./build-admin.server")).meteredAdmin(o.meter) : supabaseAdmin;
+  if (await (await import("../newsroom/passes.server")).isHeld(admin, "stories")) return { ok: true, skipped: "held", considered: 0, inserted: 0, published: 0, held: 0, why_lines: 0, timed_out: false, news_kept: 0, news_dropped: 0 };
+  return runBuild(dbDeps(admin, o.withAi !== false, o.meter), o);
 }
 
 /** Wrapped call at the end of a job: never throws, never fails the job, skips when the job already used most of its time. */
@@ -675,19 +682,19 @@ export async function afterJob(job: string, jobStartedAt: number, extra: Pick<Bu
       await studies(job, jobStartedAt, LIMIT);
       return nnote;
     }
-    const timing = newTiming(), tb = Date.now();
+    const timing = newTiming(), tb = Date.now(), { newRequestMeter, meterDetail } = await import("../mcp/supabase"), meter = newRequestMeter();
     // after-store.ts · settled when nothing the after-store parts work from moved since they last all ran ok (newest pitch id: one indexed read).
     const pitchId = await qdb.from("pitches").select("id").order("id", { ascending: false }).limit(1).then(x => (x.error ? null : (x.data?.[0] as { id: number } | undefined)?.id ?? 0), () => null);
     const settled = afterSettled(last?.after ?? null, print, pitchId, Date.now());
     const after = { settled, lastWireDrops: last?.after?.wire_drops ?? null, pitch: pitchId, editsMoved: !last?.after || !print || last.after.print.edits !== print.edits };
-    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing, after }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
+    const r = await Promise.race([buildStories({ ...build, budgetMs, writeDeadline, timing, after, meter }), new Promise<null>(res => setTimeout(() => res(null), Math.max(budgetMs, writeDeadline - now) + 2000))]);
     const ms = timingDetail(timing, tb, Date.now());
     if (r) console.info("story build", job, { inserted: r.inserted, published: r.published, held: r.held, texts: r.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null });
     else console.warn("story build timed out", job);
     const note = r?.skipped === "held" ? `${job} · held: job_hold on stories` : r ? `${job} · ${r.inserted} new, ${r.published} published, ${r.held} held${r.sheets != null ? `, ${r.sheets} sheets` : ""}` : `${job} · timed out after ${Math.round((Date.now() - now) / 1000)} s (${Math.round(budgetMs / 1000)} s left when it started)`;
     // Writer pass · the writer's counts go in the detail, so a starved writer reads as skipped, not silence.
     const texts = r?.texts ? { written: r.texts.written, checked: r.texts.checked, calls: r.texts.calls, skipped: r.texts.skipped } : null;
-    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms, ...timing.counts, ...(r.after_ok && print && pitchId != null ? { after: (settled && last?.after ? { ...last.after, wire_drops: r.wire_drops ?? null } : { at: new Date(tb).toISOString(), print, pitch: pitchId, wire_drops: r.wire_drops ?? null }) satisfies AfterMark } : {}), after_ran: r.after_ran ?? [] } : { why: quick.why, texts, ms, ...timing.counts, ...(r ? {} : { owed: true }) });
+    await run.finish(!!r, note, r && !r.timed_out && r.skipped !== "held" ? { print, full: true, why: quick.why, texts, ms, ...timing.counts, ...meterDetail(meter), ...(r.after_ok && print && pitchId != null ? { after: (settled && last?.after ? { ...last.after, wire_drops: r.wire_drops ?? null } : { at: new Date(tb).toISOString(), print, pitch: pitchId, wire_drops: r.wire_drops ?? null }) satisfies AfterMark } : {}), after_ran: r.after_ran ?? [] } : { why: quick.why, texts, ms, ...timing.counts, ...meterDetail(meter), ...(r ? {} : { owed: true }) });
     // E3b: the front page's tape and card pictures come from records this build writes now, not from live reads per visit.
     if (r && r.skipped !== "held") await (await import("../records/refresh.server")).writeFrontRecords(job, jobStartedAt + LIMIT - 5000);
     // N1 · the state history: what this build and its writers stored, recorded as states (at most every five minutes; never fails the job).

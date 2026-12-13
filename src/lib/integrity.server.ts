@@ -65,9 +65,9 @@ export async function computeChecks(db: Db, events: Ev[]): Promise<Map<number, C
 }
 /** 1 Dec · judge a change once: stored verdicts (marks applied, as every reader sees them) for changes judged since their last capture,
  *  computeChecks for the rest. If the stored verdicts, judged times or capture times can't be read, every change is judged (as before). */
-export async function computeChecksOnce(db: Db, events: Ev[], now = Date.now()) {
+export async function computeChecksOnce(db: Db, events: Ev[], now = Date.now(), /** The story build's own (metered) service-role client for the judged times; default the shared one. */ admin?: Db) {
   const { REJUDGE_DAYS } = await import("./judge-once"), since = new Date(now - REJUDGE_DAYS * 864e5).toISOString();
-  return checksOnce(events, { stored: ids => latestChecks(db, ids), judged: ids => judgedTimes(db, ids), newest: d => newestCaptures(db, d, since), compute: ev => computeChecks(db, ev) }, now);
+  return checksOnce(events, { stored: ids => latestChecks(db, ids), judged: ids => judgedTimes(db, ids, admin), newest: d => newestCaptures(db, d, since), compute: ev => computeChecks(db, ev) }, now);
 }
 export type OnceIO<E> = { stored: (ids: number[]) => Promise<Map<number, Check>>; judged: (ids: number[]) => Promise<Map<number, string>>; newest: (domains: string[]) => Promise<Map<string, string>>; compute: (events: E[]) => Promise<Map<number, Check>> };
 /** The core of computeChecksOnce with its reads injected (tests run it in memory). */
@@ -85,10 +85,10 @@ export async function checksOnce<E extends Ev>(events: E[], io: OnceIO<E>, now: 
   const want = new Set(plan.judge), fresh = want.size ? await io.compute(live.filter(e => want.has(e.id))) : new Map<number, Check>();
   return { checks: new Map(live.map(e => [e.id, fresh.get(e.id) ?? stored.get(e.id)!])), judged: plan.judge, reused: plan.reuse.length };
 }
-async function judgedTimes(db: Db, ids: number[]): Promise<Map<number, string>> {
+async function judgedTimes(db: Db, ids: number[], admin?: Db): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   void db; // judged times are service-role only (1 Dec security fix)
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const supabaseAdmin = admin ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await supabaseAdmin.from("change_judged").select("event_id,judged_at").in("event_id", ids.slice(i, i + 200));
     if (error) throw error;

@@ -1,6 +1,6 @@
 // The request meter counts what a client sends and the most that were out at once (Roadmap 3: what a job's reads cost).
 import { describe, it, expect } from "vitest";
-import { meteredFetch, newRequestMeter, requestTarget } from "./supabase";
+import { meterDetail, meteredFetch, newRequestMeter, requestTarget } from "./supabase";
 
 describe("meteredFetch", () => {
   it("counts every request, tracks the most out at once, and comes back to zero", async () => {
@@ -28,5 +28,17 @@ describe("meteredFetch", () => {
     expect(m.by).toEqual({ library_events: 2, "rpc:library_state": 1, other: 1 });
     expect(requestTarget({ url: "https://p.supabase.co/rest/v1/forecasts?run_id=eq.18" })).toBe("forecasts");
     expect(requestTarget(null)).toBe("other");
+  });
+  it("keeps the milliseconds per target, the slowest request and the last one, and a build's meter counts what its load's meter counts", async () => {
+    const build = newRequestMeter(), load = newRequestMeter(build);
+    let now = 0; const clock = () => now;
+    const slow = (ms: number) => (async () => { now += ms; return new Response("ok"); }) as unknown as typeof fetch;
+    await meteredFetch(load, slow(300), clock)("https://p.supabase.co/rest/v1/library_tags?x=1");
+    await meteredFetch(load, slow(100), clock)("https://p.supabase.co/rest/v1/library_tags?x=2");
+    await meteredFetch(build, slow(2000), clock)("https://p.supabase.co/rest/v1/stories?select=id");
+    expect(load).toMatchObject({ requests: 2, by: { library_tags: 2 }, ms: { library_tags: 400 }, slowest: { target: "library_tags", ms: 300 }, last: { target: "library_tags", ms: 100 } });
+    expect(build).toMatchObject({ requests: 3, out: 0, by: { library_tags: 2, stories: 1 }, ms: { library_tags: 400, stories: 2000 }, slowest: { target: "stories", ms: 2000 }, last: { target: "stories", ms: 2000 } });
+    expect(meterDetail(build)).toEqual({ build_requests: 3, build_most_at_once: 1, all_req_library_tags: 2, all_req_stories: 1, req_ms_library_tags: 400, req_ms_stories: 2000, req_slowest: "stories", req_slowest_ms: 2000 });
+    expect(meterDetail(newRequestMeter())).toEqual({ build_requests: 0, build_most_at_once: 0 });
   });
 });

@@ -33,8 +33,8 @@ export async function measurePendingAssets(o: { limitMs?: number } = {}): Promis
 
 export type AssetHistory = { versions: AssetVersion[]; comparisons: AssetComparison[] };
 /** Every visible icon and card version of active brands, and the verdict for each consecutive pair. Cached ten minutes. */
-export const assetHistory = memo(10 * 60_000, async (): Promise<AssetHistory> => {
-  const { supabaseAnon } = await import("./mcp/supabase"), db = supabaseAnon();
+async function loadAssetHistory(meter?: import("./mcp/supabase").RequestMeter): Promise<AssetHistory> {
+  const { supabaseAnon } = await import("./mcp/supabase"), db = supabaseAnon(meter ? { meter } : {});
   const versions: AssetVersion[] = [];
   for (let from = 0; from < 10000; from += 1000) {
     const { data, error } = await db.from("brand_assets").select("id,domain,kind,path,first_seen_at,last_seen_at,width,height").order("id").range(from, from + 999);
@@ -54,9 +54,10 @@ export const assetHistory = memo(10 * 60_000, async (): Promise<AssetHistory> =>
     for (const x of r.data ?? []) grids.set(x.path, { grid: decodeGrid(x.grid), spread: Number(x.spread) });
   }
   return { versions: mine, comparisons: assetComparisons(mine, grids, editorial) };
-});
+}
+export const assetHistory = memo(10 * 60_000, () => loadAssetHistory());
 /** Confirmed icon and card changes whose new picture was first seen within `days`. */
-export async function confirmedAssetChanges(days: number, now = Date.now()): Promise<AssetComparison[]> {
-  const h = await assetHistory().catch(() => null);
+export async function confirmedAssetChanges(days: number, now = Date.now(), o: { /** The story build's meter: a fresh cached history is used as before, otherwise the read is made on a metered client (same reads, same one retry). */ meter?: import("./mcp/supabase").RequestMeter } = {}): Promise<AssetComparison[]> {
+  const h = await (o.meter ? Promise.resolve(assetHistory.peek()).then(async hit => hit ?? (await import("./memo")).withRetry(() => loadAssetHistory(o.meter))) : assetHistory()).catch(() => null);
   return (h?.comparisons ?? []).filter(c => c.verdict === "change" && Date.parse(c.between.new_first) > now - days * 864e5);
 }

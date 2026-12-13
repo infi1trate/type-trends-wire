@@ -51,7 +51,10 @@ async function load(db: Db): Promise<{ rows: Rebrand[]; data_through: string | n
 }
 const CACHE_MS = 10 * 60_000;
 const rows = memo(CACHE_MS, () => load(supabaseAnon()));
-export const rebrandRows = (): Promise<{ rows: Rebrand[]; data_through: string | null }> => rows();
+/** `meter` (the story build's): the load's requests are counted on it. A fresh memo value is still used as before; otherwise the build
+ *  loads with its own metered client (same reads, same one retry), so no other caller's requests are ever counted. */
+export const rebrandRows = async (o: { meter?: import("./mcp/supabase").RequestMeter } = {}): Promise<{ rows: Rebrand[]; data_through: string | null }> =>
+  o.meter ? rows.peek() ?? (await import("./memo")).withRetry(() => load(supabaseAnon({ meter: o.meter! }))) : rows();
 /** Rebrands for public pages: the precomputed record (rewritten by the scheduled sweeper), else the live load. The story build keeps
  * reading `rebrandRows` live so a new rebrand is never held back by a record's age. */
 export const readerRebrands = stored("rebrands", () => load(supabaseAnon()), { ttl: CACHE_MS });
