@@ -33,7 +33,7 @@ export async function measurePendingAssets(o: { limitMs?: number } = {}): Promis
 
 export type AssetHistory = { versions: AssetVersion[]; comparisons: AssetComparison[] };
 /** Every visible icon and card version of active brands, and the verdict for each consecutive pair. Cached ten minutes. */
-async function loadAssetHistory(meter?: import("./mcp/supabase").RequestMeter): Promise<AssetHistory> {
+async function loadAssetHistory(meter?: import("./mcp/supabase").RequestMeter, given?: Promise<{ domain: string; sector: string; active: boolean }[]>): Promise<AssetHistory> {
   const { supabaseAnon } = await import("./mcp/supabase"), db = supabaseAnon(meter ? { meter } : {});
   const versions: AssetVersion[] = [];
   for (let from = 0; from < 10000; from += 1000) {
@@ -42,7 +42,8 @@ async function loadAssetHistory(meter?: import("./mcp/supabase").RequestMeter): 
     versions.push(...((data ?? []) as AssetVersion[]));
     if (!data || data.length < 1000) break;
   }
-  const { data: sites, error } = await pagedRows((f, t) => db.from("library_sites").select("domain,sector,active").order("domain").range(f, t));
+  // Roadmap 3 · the story build hands down the library_sites rows it has already read (same rows); other callers read them here.
+  const { data: sites, error } = given ? { data: await given, error: null } : await pagedRows((f, t) => db.from("library_sites").select("domain,sector,active").order("domain").range(f, t));
   if (error) throw error;
   const active = new Set((sites ?? []).filter(s => s.active).map(s => s.domain)), editorial = new Set((sites ?? []).filter(s => s.sector === "media").map(s => s.domain));
   const mine = versions.filter(v => active.has(v.domain)), count = new Map<string, number>();
@@ -57,7 +58,7 @@ async function loadAssetHistory(meter?: import("./mcp/supabase").RequestMeter): 
 }
 export const assetHistory = memo(10 * 60_000, () => loadAssetHistory());
 /** Confirmed icon and card changes whose new picture was first seen within `days`. */
-export async function confirmedAssetChanges(days: number, now = Date.now(), o: { /** The story build's meter: a fresh cached history is used as before, otherwise the read is made on a metered client (same reads, same one retry). */ meter?: import("./mcp/supabase").RequestMeter } = {}): Promise<AssetComparison[]> {
-  const h = await (o.meter ? Promise.resolve(assetHistory.peek()).then(async hit => hit ?? (await import("./memo")).withRetry(() => loadAssetHistory(o.meter))) : assetHistory()).catch(() => null);
+export async function confirmedAssetChanges(days: number, now = Date.now(), o: { /** The story build's meter: a fresh cached history is used as before, otherwise the read is made on a metered client (same reads, same one retry). */ meter?: import("./mcp/supabase").RequestMeter; sites?: Promise<{ domain: string; sector: string; active: boolean }[]> } = {}): Promise<AssetComparison[]> {
+  const h = await (o.meter ? Promise.resolve(assetHistory.peek()).then(async hit => hit ?? (await import("./memo")).withRetry(() => loadAssetHistory(o.meter, o.sites))) : assetHistory()).catch(() => null);
   return (h?.comparisons ?? []).filter(c => c.verdict === "change" && Date.parse(c.between.new_first) > now - days * 864e5);
 }

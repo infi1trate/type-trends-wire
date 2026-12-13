@@ -18,16 +18,25 @@ export async function fetchRealRuns(db: Db, o: { limit?: number; extra?: number[
     if (ok.error) throw ok.error;
     runs = (ok.data ?? []).map(r => ({ id: r.id, at: r.computed_at, step: r.panel_step_id ?? null }));
   }
-  const ids = runs.map(r => r.id);
+  if (!runs.length) return [];
+  return realRuns(runs, await runOutputIds(db, runs.map(r => r.id)), o.extra ?? []);
+}
+/** The newest ok runs, newest first (the list `fetchRealRuns` and the reader's run are both chosen from). */
+export async function okRunRefs(db: Db, limit = 20): Promise<RunRef[]> {
+  const ok = await db.from("forecast_runs").select("id,computed_at,panel_step_id").eq("status", "ok").order("id", { ascending: false }).limit(limit);
+  if (ok.error) throw ok.error;
+  return (ok.data ?? []).map(r => ({ id: r.id, at: r.computed_at, step: r.panel_step_id ?? null }));
+}
+/** Which of these runs have stored outputs: one request per table (forecast_calls paged, since a run can hold many calls). */
+export async function runOutputIds(db: Db, ids: number[]): Promise<(number | null)[]> {
   if (!ids.length) return [];
-  // Which of these runs have stored outputs: one request per table (forecast_calls paged, since a run can hold many calls).
   const [briefs, charts, calls] = await Promise.all([
     db.from("weekly_briefs").select("run_id").in("run_id", ids),
     db.from("chart_cards").select("run_id").in("run_id", ids),
     callRunIds(db, ids),
   ]);
   for (const r of [briefs, charts]) if (r.error) throw r.error;
-  return realRuns(runs, [...(briefs.data ?? []), ...(charts.data ?? [])].map(r => r.run_id).concat(calls), o.extra ?? []);
+  return [...(briefs.data ?? []), ...(charts.data ?? [])].map(r => r.run_id).concat(calls);
 }
 async function callRunIds(db: Db, ids: number[]): Promise<number[]> {
   const out: number[] = [];

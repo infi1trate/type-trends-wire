@@ -43,9 +43,21 @@ export async function panelGrewAtOf(db: Db): Promise<string | null> {
   if (error) throw error;
   return ((data ?? [])[0] as { panel_since?: string | null } | undefined)?.panel_since ?? null;
 }
-export async function censusInput(db: Db, now: number): Promise<CensusInput> {
+/** Roadmap 3 · the same answer from library_sites rows already read (the story build): the newest panel_since among active panel brands.
+ *  Times compare by instant, then by their text (the same instant to the millisecond: the longer fraction is the later). Pure. */
+export function panelGrewAtFrom(sites: readonly { active: boolean; panel_since: string | null }[]): string | null {
+  let best: string | null = null;
+  for (const s of sites) {
+    if (!s.active || s.panel_since == null) continue;
+    if (best == null) { best = s.panel_since; continue; }
+    const a = Date.parse(s.panel_since), b = Date.parse(best);
+    if (a > b || (a === b && s.panel_since > best)) best = s.panel_since;
+  }
+  return best;
+}
+export async function censusInput(db: Db, now: number, given: { sites?: Promise<{ active: boolean; panel_since: string | null }[]> } = {}): Promise<CensusInput> {
   const [captures, history, surfaces, panelGrewAt] = await Promise.all([censusCaptures(db, now), censusHistory(db),
-    import("./surfaces.server").then(m => m.surfaceCaptures({ pages: ["home", "product"], days: CENSUS_DAYS, now })).catch(() => undefined), panelGrewAtOf(db)]);
+    import("./surfaces.server").then(m => m.surfaceCaptures({ pages: ["home", "product"], days: CENSUS_DAYS, now })).catch(() => undefined), given.sites ? given.sites.then(panelGrewAtFrom) : panelGrewAtOf(db)]);
   return { captures, history, panelGrewAt, ...(surfaces ? { surfaces } : {}) };
 }
 /** Append the counts census stories run on (one row per story; a retry of the same story is ignored). */

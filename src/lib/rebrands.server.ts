@@ -11,12 +11,15 @@ async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: T[
   return (await import("./stories/load-plan")).pagesSideBySide<T>(page, 1000, 3, Number.POSITIVE_INFINITY);
 }
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
-async function load(db: Db): Promise<{ rows: Rebrand[]; data_through: string | null; partial?: true }> {
-  const runId = await readerRunId(db);
+/** Roadmap 3 · what the story build has already read and hands down (the same rows these reads return): every library_sites row in
+ *  domain order, and the reader's run with its ok rows (null rows: this reads them itself). Other callers pass nothing. */
+export type RebrandGiven = { sites?: Promise<{ domain: string; sector: string; name: string | null; active: boolean }[]>; run?: Promise<{ id: number; rows: ForecastIn[] | null }> };
+async function load(db: Db, given: RebrandGiven = {}): Promise<{ rows: Rebrand[]; data_through: string | null; partial?: true }> {
+  const runP: Promise<{ id: number; rows: ForecastIn[] | null }> = given.run ?? readerRunId(db).then(id => ({ id, rows: null }));
   const [rawEvents, sites, forecasts, wire, fonts] = await Promise.all([
     all<EventIn>((f, t) => db.from("library_events").select("id,domain,source,type,before,after,effective_at,detected_at,snapshot_id,prev_snapshot_id").in("type", [...MEASURED_EVENT_TYPES]).eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never),
-    all<{ domain: string; sector: string; name: string | null; active: boolean }>((f, t) => db.from("library_sites").select("domain,sector,name,active").order("domain").range(f, t) as never),
-    all<ForecastIn>((f, t) => db.from("forecasts").select("dimension,value,scope,stage,status,current_share,momentum").eq("run_id", runId).eq("status", "ok").order("dimension").order("value").order("scope").range(f, t) as never),
+    given.sites ?? all<{ domain: string; sector: string; name: string | null; active: boolean }>((f, t) => db.from("library_sites").select("domain,sector,name,active").order("domain").range(f, t) as never),
+    runP.then(run => run.rows ?? all<ForecastIn>((f, t) => db.from("forecasts").select("dimension,value,scope,stage,status,current_share,momentum").eq("run_id", run.id).eq("status", "ok").order("dimension").order("value").order("scope").range(f, t) as never)),
     all<WireIn>((f, t) => db.from("wire_items").select("id,title,excerpt,url,source,source_kind,published_at").neq("source_kind", "alert").order("id").range(f, t) as never),
     all<{ family: string }>((f, t) => db.from("font_catalog").select("family").eq("source", "google").order("key").range(f, t) as never),
   ]);
@@ -53,8 +56,8 @@ const CACHE_MS = 10 * 60_000;
 const rows = memo(CACHE_MS, () => load(supabaseAnon()));
 /** `meter` (the story build's): the load's requests are counted on it. A fresh memo value is still used as before; otherwise the build
  *  loads with its own metered client (same reads, same one retry), so no other caller's requests are ever counted. */
-export const rebrandRows = async (o: { meter?: import("./mcp/supabase").RequestMeter } = {}): Promise<{ rows: Rebrand[]; data_through: string | null }> =>
-  o.meter ? rows.peek() ?? (await import("./memo")).withRetry(() => load(supabaseAnon({ meter: o.meter! }))) : rows();
+export const rebrandRows = async (o: { meter?: import("./mcp/supabase").RequestMeter; given?: RebrandGiven } = {}): Promise<{ rows: Rebrand[]; data_through: string | null }> =>
+  o.meter ? rows.peek() ?? (await import("./memo")).withRetry(() => load(supabaseAnon({ meter: o.meter! }), o.given)) : rows();
 /** Rebrands for public pages: the precomputed record (rewritten by the scheduled sweeper), else the live load. The story build keeps
  * reading `rebrandRows` live so a new rebrand is never held back by a record's age. */
 export const readerRebrands = stored("rebrands", () => load(supabaseAnon()), { ttl: CACHE_MS });

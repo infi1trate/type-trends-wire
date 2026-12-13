@@ -8,7 +8,8 @@ import type { EventRow, RebrandRow } from "../agency/changes";
 import type { SignalRow } from "../signals";
 import { allCandidates, archiveMeasured, type BuildInput, type RunRows, type WireIn } from "./candidates";
 import { comparisonPair } from "../run-gap";
-import { fetchRealRuns } from "../real-runs";
+import { okRunRefs, runOutputIds } from "../real-runs";
+import { readerRuns, realRuns as realRunsOf } from "../run-gap";
 import { planStories, type Existing, type Planned } from "./score";
 import { brandFolds, confirmedInput, followFolds, type Fold, type ShownStory } from "./editor";
 import type { Check } from "../integrity";
@@ -202,6 +203,9 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
     const due = !deps.unnumbered || numbersDue({ unnumbered: un, inserted, editsMoved: o.after?.editsMoved ?? true });
     numbersMark?.("unnumbered", total);
     if (T && deps.unnumbered && last?.target === "stories") T.counts = { ...T.counts, numbers_unnumbered_head_ms: Math.round(last.ms), numbers_unnumbered_body_ms: Math.max(0, Math.round(total - last.ms)), numbers_unnumbered_out_before: outBefore ?? 0 };
+    // TEMPORARY (13 Dec, step D; remove once read): the identical read once more. If this one is fast, the first one's 2 s is time booked
+    // from before it (the build's own computing); if it is also about 2 s, the request itself is slow at the database API.
+    if (T && deps.unnumbered) { const t1 = clock(); await deps.unnumbered().catch(() => true); T.counts = { ...T.counts, numbers_unnumbered_again_ms: clock() - t1 }; }
     return due ? deps.assignNumbers!(numbersMark) : 0;
   }, 0);
   // E2c: a published story keeps the crops it cites (never fails the build; the next build retries).
@@ -288,21 +292,32 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   // build's events, load-plan.ts desktopOf), and the checks (6 s of 12 at 566 brands) and the census start at once beside the other reads.
   // A failed read still fails the build when it is awaited (fail closed); the early catch only keeps an unawaited failure from escaping.
   const early = <X,>(p: Promise<X>) => { p.catch(() => undefined); return p; };
+  // Roadmap 3 · C1 · the small tables several parts read are read once here and handed down (13 Dec: library_sites was read 11 times
+  // in one build, forecast_runs and each run-output table twice, the window's wire twice): every library_sites row in domain order,
+  // the newest ok runs with their outputs, and the wire from the quiet change's 14 days before the window to now.
+  type SiteIn = { domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null };
+  const sitesP = early(pagesSideBySide<SiteIn>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never, 1000, 1));
+  const sectorsP = early(sitesP.then(rows => new Map(rows.map(r => [r.domain, r.sector])) as ReadonlyMap<string, string>));
+  const okRunsP = early((async () => { const ok = await okRunRefs(db as never); return { ok, outputs: await runOutputIds(db as never, ok.map(r => r.id)) }; })());
+  const { QUIET_WINDOW_DAYS } = await import("./quiet");
+  const WIRE_COLS = "id,title,url,source,source_kind,published_at,excerpt";
+  const wideWireP = early(timed(T, "wire", () => pagesSideBySide<WireIn>((f, t) => db.from("wire_items").select(WIRE_COLS).in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (o.days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never, 1000, 1)));
   // Roadmap 3 · the source tables' print and the stored inputs (two requests, never fail; without them every input is computed as before).
   const storeP = o.admin ? import("./build-inputs.server").then(m => m.readBuildStore(o.admin)) : import("./build-inputs.server").then(m => m.NO_STORE);
   const allEventsP = early(timed(T, "events", () => pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never)));
   // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
   // build (fail closed: no change reaches a story unchecked).
   const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => {
-    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev, undefined, o.admin as never);
+    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev, undefined, o.admin as never, () => sectorsP);
     if (T) T.judgedAt = at;
     if (T) { T.judged = r.judged; T.counts = { ...T.counts, checks_judged: r.judged.length, checks_reused: r.reused, rebrands_judged: 0, rebrands_reused: 0 }; }
     return r.checks;
   })));
   // E2g: the census captures and stored counts (a failure means no census this build; everything else is unaffected).
-  const censusP = early(timed(T, "census", async () => (await import("../census.server")).censusInput(db, now).catch(() => null)));
+  const censusP = early(timed(T, "census", async () => (await import("../census.server")).censusInput(db, now, { sites: sitesP }).catch(() => null)));
   const runsP = early(timed(T, "runs", async () => {
-  const realRuns = (await fetchRealRuns(db, { extra: o.realRunIds })).map(r => ({ id: r.id, computed_at: r.at, step: r.step ?? null })).reverse();
+  const { ok, outputs } = await okRunsP;
+  const realRuns = realRunsOf(ok, outputs, o.realRunIds).map(r => ({ id: r.id, computed_at: r.at, step: r.step ?? null })).reverse();
   const pair = comparisonPair(realRuns.map(r => ({ id: r.id, at: r.computed_at, step: r.step })));
   const inWindow = realRuns.filter(r => r.computed_at >= since), pick = o.allRuns ? realRuns.slice(0, inWindow.length + 1) : realRuns.slice(0, 3);
   const chosen = [...new Map([...pick, ...realRuns.filter(r => r.id === pair?.earlier.id)].map(r => [r.id, r])).values()].sort((a, b) => a.id - b.id);
@@ -318,27 +333,26 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   }
   return { runs, chosen };
   }));
-  const sitesP = pages<{ domain: string; name: string | null; sector: string; active: boolean; last_snapshot_at: string | null; site_kind: string | null; panel_since: string | null }>((f, t) => db.from("library_sites").select("domain,name,sector,active,last_snapshot_at,site_kind,panel_since").order("domain").range(f, t) as never);
+  // The run reader pages read (readerRuns, as rebrands.server chooses it) and its ok rows when the build has read that run.
+  const readerRunP = early(okRunsP.then(async ({ ok, outputs }) => { const id = readerRuns(ok, realRunsOf(ok, outputs)).latest?.id ?? -1, run = (await runsP).runs.find(r => r.id === id); return { id, rows: run ? run.rows.filter(x => x.status === "ok") as import("../rebrands").ForecastIn[] : null }; }));
   const panelP = sitesP.then(rows => new Set(rows.filter(r => r.active && r.panel_since != null).map(r => r.domain)));
-  const [historyRows, alerts, wire, launches, sites, now_, archive, setters, rebrands] = await Promise.all([
-    // From REVERSAL_DAYS before the window, so a change back inside the window finds the change it reverses (reversal.ts).
-    // library_events itself (the feed view keeps only the latest 200 rows, which a busy day overruns); sector comes from library_sites.
-    allEventsP.then(ev => desktopOf(ev) as EventRow[]),
+  const restP = early(Promise.all([
     timed(T, "wire", () => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,ref").eq("source_kind", "alert").gte("published_at", since).order("id").limit(500)),
-    timed(T, "wire", () => pages<BuildInput["wire"][number]>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", since).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never)),
     // PH1 · only launches over the line (votes floor and slug's beat, launches.ts) are candidates; the rest stay wire items.
     timed(T, "wire", () => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt,votes,topics").eq("source_kind", "producthunt").gte("published_at", since).order("id").limit(200)
       .then(async r => ({ ...r, data: r.data ? r.data.filter((await import("../launches")).onTheLine) : r.data }))),
-    timed(T, "sites_history", () => sitesP),
     // The panel set (R2a: active with panel_since, as panelHistoryRows reads it) comes from the sites read above instead of two more
     // reads of library_sites; each history read walks its rows in domain slices side by side (same rows, same order).
     timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { captured_at: string | null; domain: string }>(db, HIST, { now: true }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { domain: string }>(db, HIST, { now: false }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", async (): Promise<{ data: { domain: string; rank: number }[] | null; error: unknown }> => { const latest = (await runsP).chosen.at(-1)?.id ?? null; return latest == null ? { data: [], error: null } : await db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"); }),
-    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows(withB))),
-  ]);
-  for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
-  const { runs } = await runsP;
+    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows({ ...withB, given: { sites: sitesP, run: readerRunP } }))),
+  ]));
+  // From REVERSAL_DAYS before the window, so a change back inside the window finds the change it reverses (reversal.ts).
+  // library_events itself (the feed view keeps only the latest 200 rows, which a busy day overruns); sector comes from library_sites.
+  // The texts and carousel reads need only the events and the sites, so they start as soon as those two are in (they used to start
+  // after the rebrands read: 3.3 s and 3.3 s one after the other were the load's length on 13 Dec).
+  const [historyRows, sites] = await Promise.all([allEventsP.then(ev => desktopOf(ev) as EventRow[]), timed(T, "sites_history", () => sitesP)]);
   // I3b: changes count only for brands tracked now (an inactive brand is never a story candidate).
   // R2a: and only for panel brands; an onboarding brand's changes are stored but never enter the story queue (first-run noise).
   // R2c: and only from the moment the brand joined (panel.ts sinceJoined): a panel step must not release a new brand's onboarding
@@ -346,16 +360,21 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const sectorOf = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.sector]));
   const joinedAt = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.panel_since as string]));
   const history = (await import("../panel")).sinceJoined(historyRows, joinedAt).map(e => ({ ...e, sector: sectorOf.get(e.domain) ?? null })), events = history.filter(e => e.detected_at >= since);
-  const textsP = Promise.all([
+  const textsP = early(Promise.all([
     timed(T, "texts", () => timed(T, "texts_snap", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])))),
     timed(T, "texts", () => timed(T, "texts_calls", async () => (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({})))),
     // E2c: snapshots whose first screen is a carousel (a failure reads as none: changes are judged as before).
     timed(T, "texts", () => timed(T, "texts_carousel", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>()))),
-  ]);
+  ]));
+  const [alerts, launches, now_, archive, setters, rebrands] = await restP;
+  for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
+  const { runs } = await runsP;
+  // The window's wire is the later part of the one wide read (same rows, same order: by id).
+  const wideWire = await wideWireP, sinceMs = Date.parse(since), wire = wideWire.filter(w => Date.parse(w.published_at) >= sinceMs) as BuildInput["wire"];
   const h = new Map(now_.map(r => [r.domain, r]));
   const dec = <W extends { title: string; excerpt: string | null }>(w: W): W => ({ ...w, title: decodeEntities(w.title), excerpt: w.excerpt ? decodeEntities(w.excerpt) : null });
   // W1b: the quiet change's inputs (a failure means no quiet candidates this build; everything else is unaffected).
-  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[], B).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
+  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[], B, { sites: sitesP, sectors: sectorsP, wire: wideWireP }).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
   // W3a Part E · the steadiness of each AI-read field a crossover or stage change would rest on, between the build's two runs (only
   // for the pairs that pass every other check). A failed read means none known this build (logged; the other rules still apply).
   const unsteadyP = timed(T, "steady", () => (async () => {
@@ -398,16 +417,16 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
 }
 /** W1b · confirmed icon and card changes of the window, the addresses of the captures non-home identity changes cite, and the wire from
  *  14 days before the window to now (anonymous reads). */
-async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = [], meter?: import("../mcp/supabase").RequestMeter): Promise<import("./quiet").QuietInput> {
+async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = [], meter?: import("../mcp/supabase").RequestMeter, /** Roadmap 3 · C1 · what the load has already read (same rows). */ given: { sites?: Promise<{ domain: string; sector: string; active: boolean }[]>; sectors?: Promise<ReadonlyMap<string, string>>; wire?: Promise<WireIn[]> } = {}): Promise<import("./quiet").QuietInput> {
   const { QUIET_EVENT_TYPES, QUIET_PAGES, QUIET_WINDOW_DAYS } = await import("./quiet");
   const others = events.filter(e => QUIET_PAGES[e.page_type ?? ""] && QUIET_EVENT_TYPES[e.type]);
   const ids = [...new Set(others.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]).filter((x): x is number => typeof x === "number"))];
   const [assets, urls, wire] = await Promise.all([
-    import("../asset-changes.server").then(m => m.confirmedAssetChanges(days, now, meter ? { meter } : {})),
+    import("../asset-changes.server").then(m => m.confirmedAssetChanges(days, now, { ...(meter ? { meter } : {}), ...(given.sites ? { sites: given.sites } : {}) })),
     ids.length ? db.from("library_snapshots").select("id,url").in("id", ids.slice(0, 500)).then(r => { if (r.error) throw r.error; return Object.fromEntries((r.data ?? []).map(x => [x.id as number, (x.url as string | null) ?? null])); }) : Promise.resolve({}),
-    pages<WireIn>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never),
+    given.wire ?? pages<WireIn>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never),
   ]);
-  const home = await homeChanges(db, [...new Set([...others.map(e => e.domain), ...assets.filter(a => a.confirmed_at).map(a => a.domain)])], now, days, rebrands);
+  const home = await homeChanges(db, [...new Set([...others.map(e => e.domain), ...assets.filter(a => a.confirmed_at).map(a => a.domain)])], now, days, rebrands, given.sectors ? await given.sectors : undefined);
   const shots = await pageShots(db, [...new Set(others.filter(e => e.type === "type_change").map(e => e.domain))]).catch(() => []);
   return { assets: assets.map(a => ({ domain: a.domain, kind: a.kind, from: { path: a.from.path, last_seen_at: a.from.last_seen_at }, to: { path: a.to.path, first_seen_at: a.to.first_seen_at }, between: a.between, confirmed_at: a.confirmed_at })), urls, wire, home, shots };
 }
@@ -422,14 +441,14 @@ async function pageShots(db: ReturnType<typeof import("../mcp/supabase").supabas
 }
 /** W1c · the confirmed homepage identity changes (typeface, palette or accent, theme) of the given brands from 30 days before the
  *  window to now: live desktop changes that pass the integrity check (only their confirmed part counts), plus confirmed rebrands. */
-async function homeChanges(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, domains: string[], now: number, days: number, rebrands: RebrandRow[]): Promise<import("./quiet").HomeChange[]> {
+async function homeChanges(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, domains: string[], now: number, days: number, rebrands: RebrandRow[], sectors?: ReadonlyMap<string, string>): Promise<import("./quiet").HomeChange[]> {
   if (!domains.length) return [];
   const { HOME_FOLLOW_DAYS } = await import("./quiet");
   const since = new Date(now - (days + HOME_FOLLOW_DAYS) * 864e5).toISOString();
   const rows = await pages<EventRow>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,snapshot_id,prev_snapshot_id").eq("source", "live").eq("viewport", "desktop").eq("page_type", "home")
     .in("type", ["type_change", "palette_shift", "theme_flip"]).in("domain", domains.slice(0, 200)).gte("detected_at", since).order("id").range(f, t) as never);
   const [{ computeChecks }, { splitChecked }] = await Promise.all([import("../integrity.server"), import("../integrity")]);
-  const checks = rows.length ? await computeChecks(db, rows) : new Map();
+  const checks = rows.length ? await computeChecks(db, rows, sectors) : new Map();
   const confirmed = splitChecked(rows, checks).tape;
   const wanted = new Set(domains);
   return [

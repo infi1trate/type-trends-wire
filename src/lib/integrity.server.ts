@@ -54,20 +54,23 @@ export async function liveCaptures(db: Db, domains: string[], tagDomains: Readon
   return out;
 }
 /** Verdicts for these live changes, judged against every stored live capture of their page and viewport. */
-export async function computeChecks(db: Db, events: Ev[]): Promise<Map<number, Check>> {
+export async function computeChecks(db: Db, events: Ev[], /** Roadmap 3 · every library_sites row's sector, when the caller has read the table (the story build); default one read here. */ sectors?: ReadonlyMap<string, string>): Promise<Map<number, Check>> {
   const live = events.filter(e => (e.source ?? "live") === "live");
   if (!live.length) return new Map();
-  const { data: sites, error } = await db.from("library_sites").select("domain,sector").in("domain", [...new Set(live.map(e => e.domain))]);
-  if (error) throw error;
-  const sectorOf = new Map((sites ?? []).map(s => [s.domain, s.sector]));
+  let sectorOf = sectors;
+  if (!sectorOf) {
+    const { data: sites, error } = await db.from("library_sites").select("domain,sector").in("domain", [...new Set(live.map(e => e.domain))]);
+    if (error) throw error;
+    sectorOf = new Map((sites ?? []).map(s => [s.domain, s.sector]));
+  }
   const caps = await liveCaptures(db, [...new Set(live.map(e => e.domain))], new Set(live.filter(e => AI.has(e.type)).map(e => e.domain)), sectorOf);
   return new Map(live.map(e => [e.id, checkEvent(e, caps.get(key(e.domain, e.page_type, e.viewport)) ?? [])]));
 }
 /** 1 Dec · judge a change once: stored verdicts (marks applied, as every reader sees them) for changes judged since their last capture,
  *  computeChecks for the rest. If the stored verdicts, judged times or capture times can't be read, every change is judged (as before). */
-export async function computeChecksOnce(db: Db, events: Ev[], now = Date.now(), /** The story build's own (metered) service-role client for the judged times; default the shared one. */ admin?: Db) {
+export async function computeChecksOnce(db: Db, events: Ev[], now = Date.now(), /** The story build's own (metered) service-role client for the judged times; default the shared one. */ admin?: Db, sectors?: () => Promise<ReadonlyMap<string, string>>) {
   const { REJUDGE_DAYS } = await import("./judge-once"), since = new Date(now - REJUDGE_DAYS * 864e5).toISOString();
-  return checksOnce(events, { stored: ids => latestChecks(db, ids), judged: ids => judgedTimes(db, ids, admin), newest: d => newestCaptures(db, d, since), compute: ev => computeChecks(db, ev) }, now);
+  return checksOnce(events, { stored: ids => latestChecks(db, ids), judged: ids => judgedTimes(db, ids, admin), newest: d => newestCaptures(db, d, since), compute: async ev => computeChecks(db, ev, sectors ? await sectors() : undefined) }, now);
 }
 export type OnceIO<E> = { stored: (ids: number[]) => Promise<Map<number, Check>>; judged: (ids: number[]) => Promise<Map<number, string>>; newest: (domains: string[]) => Promise<Map<string, string>>; compute: (events: E[]) => Promise<Map<number, Check>> };
 /** The core of computeChecksOnce with its reads injected (tests run it in memory). */
