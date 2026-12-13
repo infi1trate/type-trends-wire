@@ -3,10 +3,10 @@
 - [x] Step B: steadiness stored per pair of forecast runs, read by run on a miss (8af0a83 + migration 0111, live)
 - [x] Step C1: library_sites, forecast runs and the window's wire read once and handed down; texts start beside rebrands (d111731; old and new load deeply equal on live data, 238 → 219 requests in the sandbox load; not published)
 - [x] Step D: one temporary second unnumbered read, `numbers_unnumbered_again_ms` (d111731; remove once Brandon has read it)
-- [ ] Steps C2 + C3 migration: six read-only functions (checks, captures, carousel, sides, texts, Google fonts), shown to Brandon 13 Dec, waits on his approval
-- [ ] C2 after approval: stored forecast run rows, stored rebrands (print without wire; wire matched at build time), checks asked once and handed to record_checks, change_judged read by id range
-- [ ] C3 after approval: checks' captures by keyset function, carousel by function, history walks as ordered pages, live comparison of each new reader
-- [ ] Tests: whole-build request count equal at 566 and 5,660 brands; BuildInput equal through old and new readers with stored inputs missing and present
+- [x] Steps C2 + C3: migration 0112 (six read-only functions), stored run rows and rebrands, checks asked once and handed to record_checks, judged times by id range, history as ordered reads; old load and new load deeply equal on live data with stored inputs missing and present (238 → 64 → 44 requests in the sandbox load; not published)
+- [x] Tests: same BuildInput through old and new readers (stored missing and present); request count at 566 and 5,660 brands grows only by 1,000-row pages
+- [ ] After publishing: read the live count; remove the temporary `numbers_unnumbered_again_ms` read; the census surfaces and icon history still use their own clients in places (uncounted on the load's meter)
+- [ ] Test fixture has no confirmed measured change: the sides and Google fonts functions are covered by the live comparison only
 
 # Terminal footing · phase 1
 - [x] Extract the unchanged Read header and reuse it in Terminal.
