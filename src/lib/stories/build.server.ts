@@ -1,6 +1,6 @@
 // One bounded, idempotent story build: load what exists (anonymous public reads), make candidates, score, plan, write
 // at most a few "why it matters" lines inside the AI budget, and insert with ON CONFLICT DO NOTHING. Never runs in DEV runs.
-import { historyRowsSliced } from "../history.server";
+import { historyRows as historyWalk, historyRowsSliced } from "../history.server";
 import { decodeEntities } from "../entities";
 import { forecastSiteTraits, type SiteRow } from "../forecast-signals";
 import { canonical } from "../labels";
@@ -71,7 +71,7 @@ export type BuildDeps = {
   /** E2c · keep the crops each published story cites (story_kept_crops); returns how many were kept. */
   keepCrops?: () => Promise<number>;
   /** E2e · append the integrity verdicts that changed (change_checks, read by every tape surface); returns how many were written. */
-  recordChecks?: (checks: Record<number, Check>) => Promise<number>;
+  recordChecks?: (checks: Record<number, Check>, /** Roadmap 3 · the stored verdicts and marks the load read (integrity.server ChecksNow). */ known?: unknown) => Promise<number>;
   /** 1 Dec · stamp the judged changes' times (change_judged), oldest first until the deadline; returns how many. */
   stampJudged?: (ids: number[], judgedAt: string, deadline: number) => Promise<number>;
   /** E2g · append the count each census story runs on (census_counts) before the story is stored; a census whose count can't be recorded is not stored. */
@@ -132,7 +132,7 @@ export async function runBuild(deps: BuildDeps, o: BuildOptions = {}): Promise<B
   const integrityOut = confirmedInput(raw).unconfirmed;
   // E2e: the verdicts are stored first (every tape surface reads them), then only the passing part of each change goes on (integrity.ts).
   let recordedOk = false;
-  const checksRecorded = raw.checks && deps.recordChecks ? await timed(T, "record_checks", () => deps.recordChecks!(raw.checks!).then(n => { recordedOk = true; return n; }, () => 0)) : 0;
+  const checksRecorded = raw.checks && deps.recordChecks ? await timed(T, "record_checks", () => deps.recordChecks!(raw.checks!, T?.checksKnown).then(n => { recordedOk = true; return n; }, () => 0)) : 0;
   // 1 Dec · judged changes are stamped only once their verdicts are stored, so a stamped change always has its verdict on record.
   if (recordedOk && T?.judged?.length && deps.stampJudged) await timed(T, "record_checks", () => deps.stampJudged!(T.judged!, T.judgedAt ?? new Date(start).toISOString(), clock() + STAMP_MS).catch(() => 0));
   const loaded = confirmedInput(raw).input;
@@ -277,11 +277,18 @@ export function factSource(input: BuildInput, ctx: Ctx, bases: ReadonlyMap<strin
 
 // ---- Real I/O ---------------------------------------------------------------------------------------------------
 const HIST = "domain,quarter,sector,captured_at,theme,h1_family,webfont,h1_tracking,css_features,frameworks,hero_media,ai_tags,h1_size_px,cta_radius_bucket,whitespace_ratio";
-/** Story build room · range reads go three pages side by side (same rows, same order, same 50,000 cap: load-plan.ts). */
-const pages = <T,>(f: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 500) => pagesSideBySide<T>(f, size);
+/** Range reads, 1,000 rows a request, one page after another (same rows, same order, same 50,000 cap: load-plan.ts). Roadmap 3: they
+ *  went three 500-row pages side by side, which made three requests for every read however few rows it had; the load waits on its
+ *  number of requests (six lanes), not on any one of them. */
+const pages = <T,>(f: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, _size = 1000) => pagesSideBySide<T>(f, 1000, 1);
 
-export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming; /** Roadmap 3 · the build's meter (every client) and its own service-role client. */ meter?: import("../mcp/supabase").RequestMeter; admin?: Admin }): Promise<BuildInput> {
-  const T = o.timing, B = o.meter, withB = B ? { meter: B } : {};
+export async function loadInput(o: { days: number; allRuns: boolean; realRunIds: number[]; /** Fixed "now" (the golden fixture); default the clock. */ now?: number; timing?: BuildTiming; /** Roadmap 3 · the build's meter (every client) and its own service-role client. */ meter?: import("../mcp/supabase").RequestMeter; admin?: Admin;
+  /** Roadmap 3 · `plain`: the readers as they were before the database functions and stored inputs (tests and comparisons). `store`: the
+   *  stored inputs to use instead of reading them (tests and comparisons). `onSave`: told each input this load would store. */
+  plain?: boolean; store?: import("./build-inputs.server").BuildStore; onSave?: (key: string, print: unknown, value: unknown) => void }): Promise<BuildInput> {
+  const T = o.timing, B = o.meter, withB = B ? { meter: B } : {}, fn = !o.plain;
+  const save = async (key: string, print: Record<string, unknown>, value: unknown) => { o.onSave?.(key, print, value); if (o.admin && !o.store) await (await import("./build-inputs.server")).saveBuildInput(o.admin, key as never, print, value); };
+  const saves: Promise<unknown>[] = [];
   const { supabaseAnon, newRequestMeter } = await import("../mcp/supabase");
   // Roadmap 3 · how many reads one load makes and how many were out at once (the host sends six at a time). Stored as load_requests and
   // load_most_at_once in the run row: the carousel and rebrands reads took the same 3 s in every build, which reads as waiting, not work.
@@ -303,13 +310,14 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const WIRE_COLS = "id,title,url,source,source_kind,published_at,excerpt";
   const wideWireP = early(timed(T, "wire", () => pagesSideBySide<WireIn>((f, t) => db.from("wire_items").select(WIRE_COLS).in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (o.days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never, 1000, 1)));
   // Roadmap 3 · the source tables' print and the stored inputs (two requests, never fail; without them every input is computed as before).
-  const storeP = o.admin ? import("./build-inputs.server").then(m => m.readBuildStore(o.admin)) : import("./build-inputs.server").then(m => m.NO_STORE);
+  const storeP = o.store ? Promise.resolve(o.store) : o.admin && fn ? import("./build-inputs.server").then(m => m.readBuildStore(o.admin)) : import("./build-inputs.server").then(m => m.NO_STORE);
   const allEventsP = early(timed(T, "events", () => pages<EventRow & { viewport: string | null }>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,summary,snapshot_id,prev_snapshot_id").eq("source", "live").gte("detected_at", new Date(now - (o.days + REVERSAL_DAYS) * 864e5).toISOString()).order("id").range(f, t) as never)));
   // E2e: every live change of the window (both viewports, every page) judged against the stored live captures. A failure fails the
   // build (fail closed: no change reaches a story unchecked).
   const checksP = early(allEventsP.then(ev => timed(T, "checks", async () => {
-    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev, undefined, o.admin as never, () => sectorsP);
+    const at = new Date().toISOString(), r = await (await import("../integrity.server")).computeChecksOnce(db, ev, undefined, o.admin as never, () => sectorsP, fn);
     if (T) T.judgedAt = at;
+    if (T && r.known) T.checksKnown = r.known;
     if (T) { T.judged = r.judged; T.counts = { ...T.counts, checks_judged: r.judged.length, checks_reused: r.reused, rebrands_judged: 0, rebrands_reused: 0 }; }
     return r.checks;
   })));
@@ -321,7 +329,19 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const pair = comparisonPair(realRuns.map(r => ({ id: r.id, at: r.computed_at, step: r.step })));
   const inWindow = realRuns.filter(r => r.computed_at >= since), pick = o.allRuns ? realRuns.slice(0, inWindow.length + 1) : realRuns.slice(0, 3);
   const chosen = [...new Map([...pick, ...realRuns.filter(r => r.id === pair?.earlier.id)].map(r => [r.id, r])).values()].sort((a, b) => a.id - b.id);
-  const runs: RunRows[] = await Promise.all(chosen.map(async r => ({ id: r.id, at: r.computed_at, step: r.step, rows: (await (await import("../forecast-rows.server")).forecastRunRows(r.id, withB)).map(x => ({ ...x, present: Array.isArray(x.present) ? x.present : [], sites: typeof x.sites === "number" ? x.sites : null, usable: typeof x.usable === "number" ? x.usable : null })) })));
+  // Roadmap 3 · a stored run's rows never change: each run the build reads is kept in a slot of story_build_inputs (one request for
+  // the build's slots) and read from the forecasts table only the first time (two 1,000-row pages a run, about 0.65 s each).
+  const { runSlot, runPrint, runRowsStored } = await import("./build-inputs");
+  const slots = o.store ? o.store.stored : o.admin && fn ? await (await import("./build-inputs.server")).readRunSlots(o.admin, chosen.map(r => runSlot(r.id))) : new Map<string, import("./build-inputs").StoredInput>();
+  let runsStored = 0;
+  const rowsOf = async (id: number): Promise<SignalRow[]> => {
+    const kept = fn ? runRowsStored<SignalRow>(slots.get(runSlot(id)), id) : null;
+    if (kept) { runsStored++; return kept; }
+    const rows = await (await import("../forecast-rows.server")).forecastRunRows(id, withB);
+    if (fn && rows.length) saves.push(save(runSlot(id), runPrint(id, rows.length), rows).catch(() => false));
+    return rows;
+  };
+  const runs: RunRows[] = await Promise.all(chosen.map(async r => ({ id: r.id, at: r.computed_at, step: r.step, rows: (await rowsOf(r.id)).map(x => ({ ...x, present: Array.isArray(x.present) ? x.present : [], sites: typeof x.sites === "number" ? x.sites : null, usable: typeof x.usable === "number" ? x.usable : null })) })));
   // P2b · the crossover rule reads the later run's stored quarters, only for the rows that pass every other crossover check.
   {
     const { context: ctxOf, crossoverQuarterNeeds } = await import("./candidates"), { forecastRowQuarters } = await import("../forecast-rows.server");
@@ -331,6 +351,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
       for (const r of run?.rows ?? []) { const q = got.get(`${r.dimension}:${r.value}|${r.scope}`); if (q !== undefined) r.quarters = q; }
     }
   }
+  if (T) T.counts = { ...T.counts, runs_stored: runsStored };
   return { runs, chosen };
   }));
   // The run reader pages read (readerRuns, as rebrands.server chooses it) and its ok rows when the build has read that run.
@@ -343,10 +364,22 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
       .then(async r => ({ ...r, data: r.data ? r.data.filter((await import("../launches")).onTheLine) : r.data }))),
     // The panel set (R2a: active with panel_since, as panelHistoryRows reads it) comes from the sites read above instead of two more
     // reads of library_sites; each history read walks its rows in domain slices side by side (same rows, same order).
-    timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { captured_at: string | null; domain: string }>(db, HIST, { now: true }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
-    timed(T, "sites_history", () => Promise.all([historyRowsSliced<SiteRow & { domain: string }>(db, HIST, { now: false }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
+    timed(T, "sites_history", () => Promise.all([(fn ? historyWalk : historyRowsSliced)<SiteRow & { captured_at: string | null; domain: string }>(db, HIST, { now: true }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
+    timed(T, "sites_history", () => Promise.all([(fn ? historyWalk : historyRowsSliced)<SiteRow & { domain: string }>(db, HIST, { now: false }), panelP]).then(([r, p]) => r.filter(x => p.has(x.domain)))),
     timed(T, "sites_history", async (): Promise<{ data: { domain: string; rank: number }[] | null; error: unknown }> => { const latest = (await runsP).chosen.at(-1)?.id ?? null; return latest == null ? { data: [], error: null } : await db.from("trendsetters").select("domain,rank").eq("run_id", latest).order("rank"); }),
-    timed(T, "rebrands", () => import("../rebrands.server").then(m => m.rebrandRows({ ...withB, given: { sites: sitesP, run: readerRunP } }))),
+    // Roadmap 3 · the live rebrands without their wire match are stored against the tables they are computed from and the run; a
+    // wire-only build reads them from the store. No print, no row, another print or a malformed value: computed now (never "none").
+    timed(T, "rebrands", async () => {
+      const m = await import("../rebrands.server"), given = { sites: sitesP, run: readerRunP };
+      if (!fn) return (await m.liveRebrandsForBuild({ ...withB, given, plain: true })).rows;
+      const [{ sources, stored }, { inputPrint, reusable, rebrandsStored }, run] = await Promise.all([storeP, import("./build-inputs"), readerRunP]);
+      const print = inputPrint("rebrands", sources, { run: run.id }), hit = stored.get("rebrands"), kept = reusable(hit, print) ? rebrandsStored<import("../rebrands").Rebrand>(hit.value) : null;
+      if (T) T.counts = { ...T.counts, rebrands_stored: kept ? 1 : 0 };
+      if (kept) return kept;
+      const got = await m.liveRebrandsForBuild({ ...withB, given });
+      if (print && !got.partial) saves.push(save("rebrands", print, got.rows).catch(() => false));
+      return got.rows;
+    }),
   ]));
   // From REVERSAL_DAYS before the window, so a change back inside the window finds the change it reverses (reversal.ts).
   // library_events itself (the feed view keeps only the latest 200 rows, which a busy day overruns); sector comes from library_sites.
@@ -361,12 +394,15 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const joinedAt = new Map(sites.filter(x => x.active && x.panel_since).map(x => [x.domain, x.panel_since as string]));
   const history = (await import("../panel")).sinceJoined(historyRows, joinedAt).map(e => ({ ...e, sector: sectorOf.get(e.domain) ?? null })), events = history.filter(e => e.detected_at >= since);
   const textsP = early(Promise.all([
-    timed(T, "texts", () => timed(T, "texts_snap", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])))),
+    timed(T, "texts", () => timed(T, "texts_snap", async () => (await import("../promo.server")).snapshotTexts(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]), { fn }))),
     timed(T, "texts", () => timed(T, "texts_calls", async () => (await import("./headline-call.server")).storedCalls(db as never, events.filter(e => e.type === "message_pivot").map(e => e.id)).catch(() => ({})))),
     // E2c: snapshots whose first screen is a carousel (a failure reads as none: changes are judged as before).
-    timed(T, "texts", () => timed(T, "texts_carousel", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>()))),
+    timed(T, "texts", () => timed(T, "texts_carousel", async () => (await import("../carousel.server")).carouselSnapshots(db, events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]), { fn }).catch(() => new Set<number>()))),
   ]));
-  const [alerts, launches, now_, archive, setters, rebrands] = await restP;
+  const [alerts, launches, now_, archive, setters, liveRebrands] = await restP;
+  // The window's rebrands get their wire match here (one read of the wire around their confirmations; none when there are none).
+  const panelRebrands = liveRebrands.filter(x => sectorOf.has(x.domain));
+  const rebrandsP = early(timed(T, "rebrands", async () => (await import("../rebrands.server")).withWireMatch(db, panelRebrands.filter(x => x.confirmed_at >= since))));
   for (const r of [alerts, launches, setters]) if (r.error) throw r.error;
   const { runs } = await runsP;
   // The window's wire is the later part of the one wide read (same rows, same order: by id).
@@ -374,7 +410,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
   const h = new Map(now_.map(r => [r.domain, r]));
   const dec = <W extends { title: string; excerpt: string | null }>(w: W): W => ({ ...w, title: decodeEntities(w.title), excerpt: w.excerpt ? decodeEntities(w.excerpt) : null });
   // W1b: the quiet change's inputs (a failure means no quiet candidates this build; everything else is unaffected).
-  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, rebrands.rows.filter(x => x.source === "live" && sectorOf.has(x.domain)) as unknown as RebrandRow[], B, { sites: sitesP, sectors: sectorsP, wire: wideWireP }).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
+  const quietP = timed(T, "quiet", () => quietInput(db, events, now, o.days, panelRebrands as unknown as RebrandRow[], B, { sites: sitesP, sectors: sectorsP, wire: wideWireP, fn }).then(q => q && { ...q, wire: q.wire.map(dec) }).catch(() => null));
   // W3a Part E · the steadiness of each AI-read field a crossover or stage change would rest on, between the build's two runs (only
   // for the pairs that pass every other check). A failed read means none known this build (logged; the other rules still apply).
   const unsteadyP = timed(T, "steady", () => (async () => {
@@ -391,18 +427,19 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
     const hit = stored.get("steady"), kept = reusable(hit, print) ? steadyInOrder<import("./steady").Steadiness>(hit.value, needs) : null;
     if (T) T.counts = { ...T.counts, steady_stored: kept ? 1 : 0 };
     const old = () => steadyFor(db, needs, sectorOf, c.pair!.earlier.at, c.pair!.latest.at);
-    const got = kept ?? await (sources ? steadyFor(db as never, needs, sectorOf, c.pair.earlier.at, c.pair.latest.at, { byRun: true }).catch(old) : old());
-    if (!kept && print && o.admin) await (await import("./build-inputs.server")).saveBuildInput(o.admin, "steady", print, got);
+    const got = kept ?? await (fn ? steadyFor(db as never, needs, sectorOf, c.pair.earlier.at, c.pair.latest.at, { byRun: true }).catch(old) : old());
+    if (!kept && print) await save("steady", print, got);
     return got.filter(x => !x.steady).map(x => ({ field: x.field, scope: x.scope, changed: x.changed, both: x.both }));
   })().catch(e => { console.error("Steadiness read failed", e instanceof Error ? e.name : "UnknownError"); return []; }));
-  const [[texts, calls, carousel], quiet, unsteady, checks, census] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP]);
+  const [[texts, calls, carousel], quiet, unsteady, checks, census, rebrands] = await Promise.all([textsP, quietP, unsteadyP, checksP, censusP, rebrandsP]);
+  await Promise.all(saves);
   // 13 Dec: 146 requests a load, up to 30 out at once on six lanes: the load's 6.8 s is those requests queueing. req_<table> says
   // which reads make them (Roadmap 3, phase 1: fewer requests).
   if (T && meter && meter !== B) T.counts = { ...T.counts, load_requests: meter.requests, load_most_at_once: meter.most, ...Object.fromEntries(Object.entries(meter.by).map(([k, n]) => [`req_${k}`, n])) };
   return {
     unsteady,
     now: new Date(now).toISOString(), events, history, runs,
-    rebrands: rebrands.rows.filter(x => x.source === "live" && x.confirmed_at >= since && sectorOf.has(x.domain)) as unknown as RebrandRow[],
+    rebrands: rebrands as unknown as RebrandRow[],
     alerts: (alerts.data ?? []).map(a => dec({ ...a, ref: a.ref ?? null })) as BuildInput["alerts"], wire: wire.map(dec), launches: (launches.data ?? []).map(dec) as BuildInput["launches"],
     sites: sites.filter(s => s.active).map(s => { const r = h.get(s.domain); return { domain: s.domain, name: s.name, kind: s.site_kind, sector: s.sector, captured: r?.captured_at ?? s.last_snapshot_at, traits: r ? [...new Set(forecastSiteTraits({ ...r, sector: s.sector }))] : [] }; }),
     archive: archive.map(r => ({ domain: r.domain, sector: r.sector, quarter: r.quarter, traits: [...new Set(forecastSiteTraits(r))], measured: archiveMeasured(r) })),
@@ -417,7 +454,7 @@ export async function loadInput(o: { days: number; allRuns: boolean; realRunIds:
 }
 /** W1b · confirmed icon and card changes of the window, the addresses of the captures non-home identity changes cite, and the wire from
  *  14 days before the window to now (anonymous reads). */
-async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = [], meter?: import("../mcp/supabase").RequestMeter, /** Roadmap 3 · C1 · what the load has already read (same rows). */ given: { sites?: Promise<{ domain: string; sector: string; active: boolean }[]>; sectors?: Promise<ReadonlyMap<string, string>>; wire?: Promise<WireIn[]> } = {}): Promise<import("./quiet").QuietInput> {
+async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, events: EventRow[], now: number, days: number, rebrands: RebrandRow[] = [], meter?: import("../mcp/supabase").RequestMeter, /** Roadmap 3 · C1 · what the load has already read (same rows). */ given: { sites?: Promise<{ domain: string; sector: string; active: boolean }[]>; sectors?: Promise<ReadonlyMap<string, string>>; wire?: Promise<WireIn[]>; fn?: boolean } = {}): Promise<import("./quiet").QuietInput> {
   const { QUIET_EVENT_TYPES, QUIET_PAGES, QUIET_WINDOW_DAYS } = await import("./quiet");
   const others = events.filter(e => QUIET_PAGES[e.page_type ?? ""] && QUIET_EVENT_TYPES[e.type]);
   const ids = [...new Set(others.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]).filter((x): x is number => typeof x === "number"))];
@@ -426,7 +463,7 @@ async function quietInput(db: ReturnType<typeof import("../mcp/supabase").supaba
     ids.length ? db.from("library_snapshots").select("id,url").in("id", ids.slice(0, 500)).then(r => { if (r.error) throw r.error; return Object.fromEntries((r.data ?? []).map(x => [x.id as number, (x.url as string | null) ?? null])); }) : Promise.resolve({}),
     given.wire ?? pages<WireIn>((f, t) => db.from("wire_items").select("id,title,url,source,source_kind,published_at,excerpt").in("source_kind", ["rss", "hn", "bluesky"]).gte("published_at", new Date(now - (days + QUIET_WINDOW_DAYS) * 864e5).toISOString()).lte("published_at", new Date(now).toISOString()).order("id").range(f, t) as never),
   ]);
-  const home = await homeChanges(db, [...new Set([...others.map(e => e.domain), ...assets.filter(a => a.confirmed_at).map(a => a.domain)])], now, days, rebrands, given.sectors ? await given.sectors : undefined);
+  const home = await homeChanges(db, [...new Set([...others.map(e => e.domain), ...assets.filter(a => a.confirmed_at).map(a => a.domain)])], now, days, rebrands, given.sectors ? await given.sectors : undefined, !!given.fn);
   const shots = await pageShots(db, [...new Set(others.filter(e => e.type === "type_change").map(e => e.domain))]).catch(() => []);
   return { assets: assets.map(a => ({ domain: a.domain, kind: a.kind, from: { path: a.from.path, last_seen_at: a.from.last_seen_at }, to: { path: a.to.path, first_seen_at: a.to.first_seen_at }, between: a.between, confirmed_at: a.confirmed_at })), urls, wire, home, shots };
 }
@@ -441,14 +478,14 @@ async function pageShots(db: ReturnType<typeof import("../mcp/supabase").supabas
 }
 /** W1c · the confirmed homepage identity changes (typeface, palette or accent, theme) of the given brands from 30 days before the
  *  window to now: live desktop changes that pass the integrity check (only their confirmed part counts), plus confirmed rebrands. */
-async function homeChanges(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, domains: string[], now: number, days: number, rebrands: RebrandRow[], sectors?: ReadonlyMap<string, string>): Promise<import("./quiet").HomeChange[]> {
+async function homeChanges(db: ReturnType<typeof import("../mcp/supabase").supabaseAnon>, domains: string[], now: number, days: number, rebrands: RebrandRow[], sectors?: ReadonlyMap<string, string>, fn = false): Promise<import("./quiet").HomeChange[]> {
   if (!domains.length) return [];
   const { HOME_FOLLOW_DAYS } = await import("./quiet");
   const since = new Date(now - (days + HOME_FOLLOW_DAYS) * 864e5).toISOString();
   const rows = await pages<EventRow>((f, t) => db.from("library_events").select("id,domain,type,before,after,detected_at,source,page_type,viewport,snapshot_id,prev_snapshot_id").eq("source", "live").eq("viewport", "desktop").eq("page_type", "home")
     .in("type", ["type_change", "palette_shift", "theme_flip"]).in("domain", domains.slice(0, 200)).gte("detected_at", since).order("id").range(f, t) as never);
   const [{ computeChecks }, { splitChecked }] = await Promise.all([import("../integrity.server"), import("../integrity")]);
-  const checks = rows.length ? await computeChecks(db, rows, sectors) : new Map();
+  const checks = rows.length ? await computeChecks(db, rows, sectors, { fn }) : new Map();
   const confirmed = splitChecked(rows, checks).tape;
   const wanted = new Set(domains);
   return [
@@ -482,7 +519,7 @@ export function dbDeps(admin: Admin, withAi = true, /** Roadmap 3 · the build's
     },
     recordCensus: async rows => (await import("../census.server")).recordCensus(admin as never, rows),
     stampJudged: async (ids, at, deadline) => (await import("../integrity.server")).stampJudged(admin as never, ids, at, deadline),
-    recordChecks: async checks => (await import("../integrity.server")).recordChecks(admin as never, new Map(Object.entries(checks).map(([k, v]) => [Number(k), v]))),
+    recordChecks: async (checks, known) => (await import("../integrity.server")).recordChecks(admin as never, new Map(Object.entries(checks).map(([k, v]) => [Number(k), v])), (known ?? null) as never),
     calls: async (events, deadline, carousel) => (await import("./headline-call.server")).headlineCalls(admin, events.filter(e => e.type === "message_pivot" && (!e.page_type || e.page_type === "home")), { deadline, ...(carousel ? { carousel } : {}) }),
     appendFolds: async folds => {
       if (!folds.length) return 0;

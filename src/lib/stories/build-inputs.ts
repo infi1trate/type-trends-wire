@@ -17,6 +17,9 @@ export function sourcesOf(v: unknown): Sources | null {
 export const INPUT_TABLES = {
   // The newest usable AI reading per homepage at each run: captures and their tags (a tag row can be re-stamped after it is written).
   steady: ["library_snapshots", "library_tags"],
+  // The live rebrands without their wire match: measured changes, their checks and marks, the captures and tags they cite, the brands
+  // and the Google font list (the forecast run is in the print's extra; the wire is matched at build time and is not a source).
+  rebrands: ["library_events", "change_checks", "library_event_marks", "library_snapshots", "library_tags", "library_sites", "font_catalog"],
 } as const satisfies Record<string, readonly string[]>;
 export type StoredKey = keyof typeof INPUT_TABLES;
 export type InputPrint = { v: number; src: Record<string, [number, number | string | null]> } & Record<string, unknown>;
@@ -37,4 +40,22 @@ export function steadyInOrder<S extends { field: string; scope: string }>(value:
   for (const x of value as S[]) { if (!x || typeof x.field !== "string" || typeof x.scope !== "string" || typeof (x as { steady?: unknown }).steady !== "boolean" || typeof (x as { changed?: unknown }).changed !== "number" || typeof (x as { both?: unknown }).both !== "number") return null; by.set(`${x.field}|${x.scope}`, x); }
   const out = needs.map(n => by.get(`${n.field}|${n.scope}`));
   return out.every((x): x is S => !!x) ? out : null;
+}
+/** Stored rebrands, only when every row has the fields the build reads; null otherwise (compute again). */
+export function rebrandsStored<R>(value: unknown): R[] | null {
+  if (!Array.isArray(value)) return null;
+  for (const x of value as Record<string, unknown>[]) if (!x || typeof x["id"] !== "string" || typeof x["domain"] !== "string" || x["source"] !== "live" || typeof x["confirmed_at"] !== "string" || !Array.isArray(x["event_ids"]) || !x["before"] || !x["after"]) return null;
+  return value as R[];
+}
+/** A stored forecast run's rows never change, so they are kept per run id in one of eight slots (a newer run takes over an old slot;
+ *  two runs of one build sharing a slot only means one of them is read each build). The print says which run and how many rows. */
+export const RUN_SLOTS = 8;
+export const runSlot = (runId: number) => `run:${((runId % RUN_SLOTS) + RUN_SLOTS) % RUN_SLOTS}`;
+export const runPrint = (runId: number, rows: number) => ({ v: INPUT_VERSION, run: runId, rows });
+/** The stored rows of exactly this run; null when the slot holds another run, another version, no rows or a malformed row. */
+export function runRowsStored<R>(hit: StoredInput | undefined, runId: number): R[] | null {
+  const p = hit?.print as { v?: unknown; run?: unknown; rows?: unknown } | null | undefined, v = hit?.value;
+  if (!p || p.v !== INPUT_VERSION || p.run !== runId || !Array.isArray(v) || !v.length || p.rows !== v.length) return null;
+  for (const x of v as Record<string, unknown>[]) if (!x || typeof x["dimension"] !== "string" || typeof x["value"] !== "string" || typeof x["scope"] !== "string" || typeof x["status"] !== "string") return null;
+  return v as R[];
 }

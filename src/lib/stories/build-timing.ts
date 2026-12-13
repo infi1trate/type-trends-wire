@@ -8,7 +8,7 @@ export const LOAD_PHASES = ["runs", "events", "checks", "wire", "sites_history",
 export const BUILD_PHASES = ["load", ...LOAD_PHASES, "texts_snap", "texts_calls", "texts_carousel", "record_checks", "calls", "existing", "candidates", "plan", "why", "census_record", "store", "after_store", "after_lines", "after_numbers", "after_kept_crops", "after_retire", "after_folds", "after_reread", "after_pitches", "desks", "sheets", "writer"] as const;
 export type BuildPhase = (typeof BUILD_PHASES)[number];
 export type BuildTiming = { ms: Partial<Record<BuildPhase, number>>; open: BuildPhase[]; first: Partial<Record<BuildPhase, number>>; clock: () => number;
-  /** 1 Dec · checks_judged / checks_reused / rebrands_judged / rebrands_reused, and the ids judged this build (to stamp). */ counts?: Record<string, number>; judged?: number[]; judgedAt?: string };
+  /** 1 Dec · checks_judged / checks_reused / rebrands_judged / rebrands_reused, and the ids judged this build (to stamp). */ counts?: Record<string, number>; judged?: number[]; judgedAt?: string; /** Roadmap 3 · the stored verdicts and marks the load read, handed to record_checks. */ checksKnown?: unknown };
 
 export const newTiming = (clock: () => number = Date.now): BuildTiming => ({ ms: {}, open: [], first: {}, clock });
 
