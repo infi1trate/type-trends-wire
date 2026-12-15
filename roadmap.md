@@ -362,3 +362,11 @@
 - [x] Turn 1 · A: the sweep counts its requests (per pass, per target, per record beside `took`, per part of the studies' shared input); tests
 - [ ] Turn 1 · B: design reported (prints per kind, safety net, shared input, SQL); waits on the owner's approval of the design and its migration
 - [ ] Turn 2: build the design (compute only when a source moved; shared input not re-read from every brand each pass)
+
+## Roadmap 3 · phase 1, part 2 · turn 2 (15 Dec)
+- [x] Migration 0113_read_record_prints (print and scratch_at on the checks table, read_record_sources, study_capture_stamps, study_snaps)
+- [x] S1 shared input through the functions, three parts stored inside the sweep; live comparison equal except the snaps' order (indexed by id everywhere)
+- [x] S2 prints: due records re-timed without computing; finish row print_skipped / print_moved / print_clock / print_scratch / print_none
+- [x] S3 tests (records/prints.test.ts, data-stories/input-load.test.ts)
+- [ ] After publishing: read the first passes' print_* counts and requests; confirm the day grain for collections and the studies (now hour); `library`, `moving-runs` and the four front records are not print-skipped
+- [ ] brand-sector is still one compute of every brand (split by sector before 5,000 brands); the stored snaps are 850 KB and will pass the 1 MB line

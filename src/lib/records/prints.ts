@@ -58,17 +58,22 @@ const NY_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", 
 /** The clock at a grain: the hour (UTC text; every New York hour starts on one), or the New York day. */
 export const clockAt = (grain: Grain, now: number): string => (grain === "hour" ? new Date(now).toISOString().slice(0, 13) : NY_DAY.format(new Date(now)));
 
-export type RecordPrint = { v: number; src: Record<string, [number, number | string | null]>; clock: string; sites?: string; build?: string };
+/** Stored records that other records are computed from (a page reads the stored copy, up to its max age old, not the tables): each
+ *  print carries the time these last really changed, so a record computed just before one of them was rewritten is computed again
+ *  on the next pass. A record's own key is left out of its print. */
+export const INPUT_RECORDS = ["site-index", "signals", "rebrands", "quarter-series"] as const;
+export type RecordPrint = { v: number; src: Record<string, [number, number | string | null]>; rec: Record<string, string | null>; clock: string; sites?: string; build?: string };
 /** A kind's print now; null when the kind has none, the sources are unknown, a table's count is missing, the brand list's print is
  *  missing, or the build is not known (then the record is computed as before and no print is stored). */
-export function recordPrint(key: string, sources: RecordSources | null, now: number, build: string): RecordPrint | null {
+export function recordPrint(key: string, sources: RecordSources | null, now: number, build: string, /** When each of INPUT_RECORDS last changed (null: never recorded); undefined when unreadable. */ changed: Readonly<Record<string, string | null>> | null | undefined = {}): RecordPrint | null {
   const cfg = RECORD_PRINTS[kindOf(key) as RecordKind];
-  if (!cfg || !sources) return null;
+  if (!cfg || !sources || !changed) return null;
   const src: RecordPrint["src"] = {};
   for (const t of cfg.tables) { const w = sources.writes[t]; if (typeof w !== "number" || !Number.isFinite(w)) return null; src[t] = [w, sources.newest[t] ?? null]; }
   if (cfg.sites && !sources.sites) return null;
   if (cfg.build && !/^[0-9a-f]{7,40}$/i.test(build)) return null;
-  return { v: PRINT_VERSION, src, clock: clockAt(cfg.clock, now), ...(cfg.sites ? { sites: sources.sites! } : {}), ...(cfg.build ? { build } : {}) };
+  const rec = Object.fromEntries(INPUT_RECORDS.filter(k => k !== key).map(k => [k, changed[k] ?? null]));
+  return { v: PRINT_VERSION, src, rec, clock: clockAt(cfg.clock, now), ...(cfg.sites ? { sites: sources.sites! } : {}), ...(cfg.build ? { build } : {}) };
 }
 const HOUR = 3_600_000;
 /** A record is computed from scratch at least this often whatever its print says: per-brand sets every 12 hours, the others at half
@@ -84,7 +89,7 @@ export type PrintWhy = "skip" | "moved" | "clock" | "scratch" | "none";
 export function printDecision(key: string, stored: StoredPrint | undefined, now: RecordPrint | null, t: number): PrintWhy {
   if (!now) return "none";
   const p = stored?.print as Partial<RecordPrint> | null | undefined;
-  if (!p || typeof p !== "object" || Array.isArray(p) || p.v !== PRINT_VERSION || typeof p.clock !== "string" || !p.src || typeof p.src !== "object" || Array.isArray(p.src)) return "none";
+  if (!p || typeof p !== "object" || Array.isArray(p) || p.v !== PRINT_VERSION || typeof p.clock !== "string" || !p.rec || typeof p.rec !== "object" || !p.src || typeof p.src !== "object" || Array.isArray(p.src)) return "none";
   if (stableJson(p) !== stableJson(now)) return stableJson({ ...p, clock: now.clock }) === stableJson(now) ? "clock" : "moved";
   const at = stored?.scratch_at ? Date.parse(stored.scratch_at) : NaN;
   return !Number.isFinite(at) || at > t + 60_000 || t - at >= scratchLimit(key) ? "scratch" : "skip";

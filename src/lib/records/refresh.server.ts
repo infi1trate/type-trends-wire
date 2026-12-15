@@ -7,21 +7,28 @@
 // estimate does not fit in the time left is skipped (the next sweep picks it up), and a step that starts is still cut off at the
 // deadline, so no call runs past it by more than a timer tick. Card loops check the per-chunk estimate before each chunk.
 import { pagedRows } from "../paged";
-import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
+import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, needsRetime, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
+import { INPUT_RECORDS, printDecision, recordPrint, recordSourcesOf, type RecordSources, type StoredPrint } from "./prints";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** Roadmap 3 part 2 · requests each finished step made (keyed like `took`), when the pass is counted (`meter`). */ reqs?: Record<string, number>; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** Roadmap 3 part 2 · requests each finished step made (keyed like `took`), when the pass is counted (`meter`). */ reqs?: Record<string, number>; /** Roadmap 3 part 2 · due records re-timed without computing because their print had not moved; and those computed, by why: a source moved, only the clock moved, the safety net (too long since a compute from scratch), no usable print, a forced sweep or another build's copy. */ print_skipped?: number; print_moved?: number; print_clock?: number; print_scratch?: number; print_none?: number; print_forced?: number; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
 export type RefreshDeps = {
   metas: () => Promise<{ key: string; computed_at: string }[]>;
   /** D1c · when each record (or per-brand set, by kind) was last found unchanged; and the newest real change of the signals record. */
-  checks: () => Promise<Map<string, string>>;
+  checks: () => Promise<Map<string, string | { checked_at: string; print?: unknown; scratch_at?: string | null }>>;
+  /** Roadmap 3 part 2 · the pass's sources (`read_record_sources()`), as read; a failure means no record is re-timed by its print. */
+  sources?: () => Promise<unknown>;
+  /** When each stored record that others are computed from last really changed (prints.ts INPUT_RECORDS). */
+  inputsChanged?: () => Promise<Record<string, string | null>>;
+  /** A due record (or per-brand set) whose print has not moved: record the check and move the time of the rows in `retime`. */
+  unchanged?: (what: string, retime: string[], source: string) => Promise<void>;
   signalsChanged: () => Promise<string | null>;
   /** The keys rewritten; or (the real store) those rewritten, those whose unchanged body only had its time moved, and those only checked.
    *  `set`: the rows are one whole per-brand set (its check is one row). */
-  write: (rows: (Row & { source: string })[], o?: { set?: string }) => Promise<string[] | { written: string[]; retimed: string[]; checked?: string[] }>;
+  write: (rows: (Row & { source: string })[], o?: { set?: string; print?: unknown }) => Promise<string[] | { written: string[]; retimed: string[]; checked?: string[] }>;
   card: (domain: string) => Promise<unknown>;
   shared: (k: SharedKey) => Promise<unknown>;
   sites: () => Promise<Site[]>;
@@ -75,7 +82,10 @@ export async function pageBody(key: string): Promise<unknown> {
 const DEFAULT_DEPS: RefreshDeps = {
   metas: async () => (await import("./store.server")).recordMetas(),
   write: async (rows, o) => (await import("./store.server")).writeRecordsCounted(rows, o),
-  checks: async () => (await import("./store.server")).recordChecks(),
+  checks: async () => (await import("./store.server")).recordChecksWithPrints(),
+  sources: async () => (await import("./store.server")).recordSources(),
+  inputsChanged: async () => (await import("./store.server")).changedAtOf(INPUT_RECORDS),
+  unchanged: async (what, retime, source) => (await import("./store.server")).markUnchanged(what, retime, source),
   signalsChanged: async () => (await import("./store.server")).changedAt("signals"),
   card: async d => (await import("../brand-read.server")).computeBrandCard(d),
   shared: sharedBody,
@@ -146,6 +156,8 @@ export type RefreshOptions = { job: string; deadline: number; domains?: string[]
    *  4 Dec every pass was forced, every record was recomputed whenever it was reached, and the mark never cleared. */
   forceSince?: number; only?: "captured"; now?: () => number; deps?: Partial<RefreshDeps>; estimates?: Partial<Record<string, number>>;
   /** Roadmap 3 part 2 · count the pass's requests on this meter (default: not counted). The caller opens its scope (`withMeter`); each step then counts on a child of it. */ meter?: import("../mcp/supabase").RequestMeter;
+  /** Roadmap 3 part 2 · the pass's sources when the caller reads them (it shares the one read with the studies' stored inputs); default `deps.sources`. */ sources?: () => Promise<RecordSources | null>;
+  /** The running build's stamp (prints of bodies that depend on code switches carry it); default build-stamp.ts. */ build?: string;
   /** D1c · the record times the pass already read (to decide the sweep was urgent), so they are not read twice. */ metas?: readonly RecordMeta[] | { key: string; computed_at: string }[] };
 /** Rewrite what is due (or forced) until the deadline. `domains`: brands just captured, whose cards are rewritten first.
  *  `only: "captured"`: those cards and nothing else (a crawl batch). */
@@ -153,7 +165,7 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   const now = o.now ?? Date.now, deps: RefreshDeps = { ...DEFAULT_DEPS, ...o.deps }, out: RefreshResult = { written: [], retimed: [], checked: [], skipped: 0, timed_out: false, errors: [], cut: [], overdue_tried: [] };
   const left = () => o.deadline - now();
   const counting = o.meter ? await import("../mcp/supabase") : null;
-  const write = async (rows: Row[], wo?: { set?: string }) => {
+  const write = async (rows: Row[], wo?: { set?: string; print?: unknown }) => {
     if (!rows.length) return;
     const r = await deps.write(rows.map(x => ({ ...x, source: o.job })), wo);
     if (Array.isArray(r)) out.written.push(...r); else { out.written.push(...r.written); out.retimed.push(...r.retimed); out.checked.push(...(r.checked ?? [])); }
@@ -197,12 +209,24 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   const metaOf = (key: string) => (metas.has(key) ? { key, computed_at: metas.get(key)! } : undefined);
   // D1c · the recorded checks (an unreadable list means every record looks due by its own time, as before D1c).
   let checks = new Map<string, string>(), signalsChanged: string | null = null, cuts = new Map<string, string>();
+  // Roadmap 3 part 2 · the stored prints (the same read as the checks) and this pass's sources (one request, beside it). Read before
+  // anything is computed, so a write that lands during a compute moves the next pass's print. Injected deps (tests) name their own
+  // sources or none; without sources, or without a way to record an unchanged record, nothing is re-timed by its print.
+  const prints = new Map<string, StoredPrint>();
+  let sources: RecordSources | null = null, inputsChanged: Record<string, string | null> | null = null;
+  // Injected deps that name no reader of the input records' changes have none to follow; the real one failing means no print at all.
+  const changedOf = o.deps ? (o.deps.inputsChanged ?? (async () => ({}))) : DEFAULT_DEPS.inputsChanged!;
+  const sourcesOf = o.sources ?? (() => { const f = o.deps ? o.deps.sources : DEFAULT_DEPS.sources; return f ? f().then(recordSourcesOf) : Promise.resolve(null); });
+  const unchanged = o.deps ? o.deps.unchanged : DEFAULT_DEPS.unchanged;
+  const build = o.build ?? (await import("../build-stamp")).BUILD;
   try {
     // Injected deps (tests) name their own cuts or none; only the real store reads the run rows. A failed read means no step rests.
     const cutsOf = o.deps ? o.deps.cuts : DEFAULT_DEPS.cuts;
-    const r = await within(left(), Promise.all([deps.checks(), deps.signalsChanged().catch(() => null), cutsOf ? cutsOf().catch(() => new Map<string, string>()) : new Map<string, string>()]));
+    const r = await within(left(), Promise.all([deps.checks(), deps.signalsChanged().catch(() => null), cutsOf ? cutsOf().catch(() => new Map<string, string>()) : new Map<string, string>(), Promise.resolve().then(sourcesOf).catch(() => null), Promise.resolve().then(changedOf).catch(() => null)]));
     if (r === TIMED_OUT) { out.timed_out = true; out.errors.push("checks: cut off at the deadline"); return out; }
-    [checks, signalsChanged, cuts] = r;
+    const [rows] = r; [, signalsChanged, cuts, sources, inputsChanged] = r;
+    checks = new Map();
+    for (const [k, v] of rows) { if (typeof v === "string") checks.set(k, v); else { checks.set(k, v.checked_at); prints.set(k, { print: v.print, scratch_at: v.scratch_at }); } }
   } catch (e) { out.errors.push(`checks: ${short(e)}`); }
   // W3d-c · a copy from another build that must not outlive it is due on this pass, whatever its period.
   // 4 Dec · due, no longer "missing and urgent": the Studies home takes about 10 s at 566 brands, the same as a pass, so after a deploy
@@ -232,22 +256,24 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   // D1c · the site list first: a per-brand set's age is its tracked brands' oldest row (a brand no longer tracked is never rewritten).
   await loadSites();
   const tracked = sites ? new Set((sites as Site[]).map(s => s.domain.toLowerCase())) : null;
-  const page = async (key: string, urgent: boolean) => attempt(key, async () => { const body = await deps.page(key); if (body !== undefined) await write([{ key, body }]); }, urgent);
+  /** A write's options with this pass's print for the record, when it has one (records/prints.ts). */
+  const withPrint = (print: unknown, set?: string) => (print != null || set ? { ...(set ? { set } : {}), ...(print != null ? { print } : {}) } : undefined);
+  const page = async (key: string, urgent: boolean, print?: unknown) => attempt(key, async () => { const body = await deps.page(key); if (body !== undefined) await write([{ key, body }], withPrint(print)); }, urgent);
   type Meta = { computed_at: string } | undefined;
-  type Item = { what: string; brand: boolean; meta: Meta; look: Meta; run: (urgent: boolean) => Promise<unknown> };
+  type Item = { what: string; brand: boolean; meta: Meta; look: Meta; run: (urgent: boolean, print?: unknown) => Promise<unknown> };
   const items: Item[] = [
-    ...(Object.keys(SHARED) as SharedKey[]).map(k => ({ what: k, brand: false, meta: metaOf(k), look: lookOf(k), run: (u: boolean) => attempt(k, async () => { const body = await deps.shared(k); await write([{ key: k, body }]); }, u) })),
-    ...keys.map(k => ({ what: k, brand: false, meta: metaOf(k), look: lookOf(k), run: (u: boolean) => page(k, u) })),
+    ...(Object.keys(SHARED) as SharedKey[]).map(k => ({ what: k, brand: false, meta: metaOf(k), look: lookOf(k), run: (u: boolean, print?: unknown) => attempt(k, async () => { const body = await deps.shared(k); await write([{ key: k, body }], withPrint(print)); }, u) })),
+    ...keys.map(k => ({ what: k, brand: false, meta: metaOf(k), look: lookOf(k), run: (u: boolean, print?: unknown) => page(k, u, print) })),
   ];
   const brandRows = (kind: "brand-similar" | "brand-sector") => [...metas].filter(([k]) => k.startsWith(`${kind}:`) && (!tracked || tracked.has(k.slice(kind.length + 1))));
   const brandMeta = (kind: "brand-similar" | "brand-sector"): Meta => { const rows = brandRows(kind).map(([, at]) => at); return rows.length ? { computed_at: rows.sort()[0]! } : undefined; };
   const brandMissing = (kind: "brand-similar" | "brand-sector") => !sites || (sites as Site[]).some(s => !metas.has(brandKey(kind, s.domain)));
   for (const kind of ["brand-similar", "brand-sector"] as const) {
     const m = brandMeta(kind), at = lastLook(m?.computed_at, checks.get(kind));
-    items.push({ what: kind, brand: true, meta: m, look: brandMissing(kind) || !at ? undefined : { computed_at: at }, run: async (u: boolean) => {
+    items.push({ what: kind, brand: true, meta: m, look: brandMissing(kind) || !at ? undefined : { computed_at: at }, run: async (u: boolean, print?: unknown) => {
       if (!sites) return false;
       const all = sites as Site[];
-      return attempt(kind, async () => { await write(await (kind === "brand-similar" ? deps.similar(all) : deps.sector(all)), { set: kind }); }, u);
+      return attempt(kind, async () => { await write(await (kind === "brand-similar" ? deps.similar(all) : deps.sector(all)), withPrint(print, kind)); }, u);
     } });
   }
   const t = now();
@@ -261,6 +287,23 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   for (const x of order) {
     const it = items.find(i => i.what === x.what)!;
     if (!x.due) { out.skipped++; continue; }
+    // Roadmap 3 part 2 · a due record whose print has not moved since its last compute is re-timed without computing. Only a record
+    // that exists whole (a per-brand set with a row for every tracked brand) and is not forced or another build's copy can be.
+    const print = sources ? recordPrint(it.what, sources, t, build, inputsChanged) : null;
+    const forced = !!o.force || forcedDue(it) || rebuild.has(it.what);
+    const why = !sources || !unchanged ? null : forced || !it.meta || !it.look ? (forced ? "forced" as const : "none" as const) : printDecision(it.what, prints.get(it.what), print, t);
+    if (why === "skip" && unchanged) {
+      if (left() <= 0) { out.timed_out = true; out.skipped++; continue; }
+      const rowKeys = it.brand ? brandRows(it.what as "brand-similar").map(([k]) => k) : [it.what];
+      const retime = rowKeys.filter(k => needsRetime(k, metas.get(k), t)), moved = new Set(retime);
+      try {
+        const r = await within(left(), unchanged(it.what, retime, o.job));
+        if (r === TIMED_OUT) { out.timed_out = true; out.skipped++; continue; }
+        out.retimed.push(...retime); out.checked.push(...rowKeys.filter(k => !moved.has(k)));
+        out.print_skipped = (out.print_skipped ?? 0) + 1;
+      } catch (e) { out.errors.push(`${it.what}: ${short(e)}`); }
+      continue;
+    }
     // 6 Dec · cut off at a deadline in the last two hours and not finished since: it waits for a pass with room, urgent or not.
     if (restsAfterCut(cuts.get(it.what), it.look?.computed_at, t, left())) {
       out.timed_out = true; out.skipped++; (out.resting ??= []).push(it.what);
@@ -268,7 +311,8 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
       continue;
     }
     if (overdue(it)) out.overdue_tried.push(it.what);
-    const ran = await it.run(isUrgent(x.age, x.limit));
+    const ran = await it.run(isUrgent(x.age, x.limit), print);
+    if (why && ran === true) { const k = `print_${why}` as "print_moved"; out[k] = (out[k] ?? 0) + 1; }
     if (o.forceSince !== undefined && forcedDue(it) && ran !== true) out.forced_left = (out.forced_left ?? 0) + 1;
   }
   if (o.forceSince !== undefined) out.forced_left ??= 0;
@@ -314,12 +358,23 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     // N4c · a job run row for the sweep (not for tests, which inject deps).
     const run = o.deps ? null : await (await import("../jobs/runs.server")).startRun("records-refresh", { note: job });
     const counted = o.meter ? await import("../mcp/supabase") : null;
-    const r = await (counted && o.meter ? counted.withMeter(o.meter, () => refreshRecords({ job, deadline, ...rest })) : refreshRecords({ job, deadline, ...rest }));
+    // Roadmap 3 part 2 · the real pass reads its sources once and shares the read with the studies' stored inputs, which only a load
+    // started inside this call can open (data-stories/data.server.ts `withStudyStore`).
+    let sweep = () => refreshRecords({ job, deadline, ...rest });
+    if (!o.deps) {
+      // A warm server may hold a shared input loaded minutes before this pass read its print: the pass's studies read it again.
+      await import("../data-stories/data.server").then(m => m.forgetDataInput()).catch(() => undefined);
+      const [{ recordSources }, { withStudyStore }, { readStudyInputs, saveBuildInput }, { adminInScope }] = await Promise.all([import("./store.server"), import("../data-stories/data.server"), import("../stories/build-inputs.server"), import("../stories/build-admin.server")]);
+      let src: Promise<RecordSources | null> | undefined, kept: ReturnType<typeof readStudyInputs> | undefined;
+      const sources = () => (src ??= recordSources().then(recordSourcesOf).catch(() => null));
+      sweep = () => withStudyStore({ sources, read: () => (kept ??= adminInScope().then(readStudyInputs)), save: async (key, print, value) => saveBuildInput(await adminInScope(), key, print as Record<string, unknown>, value) }, () => refreshRecords({ job, deadline, ...rest, sources }));
+    }
+    const r = await (counted && o.meter ? counted.withMeter(o.meter, () => sweep()) : sweep());
     // 6 Dec · when this pass loaded the studies' shared input, the run row says how long each part of the load took and how much it read.
     const input = o.deps ? undefined : await import("../data-stories/data.server").then(m => m.dataInputLoad()).catch(() => undefined);
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(counted && o.meter ? { reqs: r.reqs ?? {}, ...counted.meterDetail(o.meter, "sweep") } : {}), ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows, ...(input.reqs ? { reqs: input.reqs, req_ms: input.req_ms ?? {} } : {}) } } : {}) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(counted && o.meter ? { reqs: r.reqs ?? {}, ...counted.meterDetail(o.meter, "sweep") } : {}), print_skipped: r.print_skipped ?? 0, print_moved: r.print_moved ?? 0, print_clock: r.print_clock ?? 0, print_scratch: r.print_scratch ?? 0, print_none: r.print_none ?? 0, ...(r.print_forced ? { print_forced: r.print_forced } : {}), ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows, ...(input.reqs ? { reqs: input.reqs, req_ms: input.req_ms ?? {} } : {}) } } : {}) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }

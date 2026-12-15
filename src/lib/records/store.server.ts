@@ -90,7 +90,7 @@ export async function writeRecords(rows: { key: string; body: unknown; source: s
  *  D1c · an unchanged body's time moves only in the last fifth of its limit (`needsRetime`); before that the check is recorded in
  *  `read_record_checks` instead, one row per key, or one row for a whole per-brand set (`set`: its kind), all in one statement. A changed
  *  body also records `changed_at`, so a re-timed body never looks like a change to what depends on it. */
-export async function writeRecordsCounted(rows: { key: string; body: unknown; source: string }[], o: { set?: string } = {}): Promise<{ written: string[]; retimed: string[]; checked: string[] }> {
+export async function writeRecordsCounted(rows: { key: string; body: unknown; source: string }[], o: { set?: string; /** Roadmap 3 part 2 · the print these bodies were computed against (records/prints.ts): kept beside each record's check (or the set's), with the time of this compute from scratch. */ print?: unknown } = {}): Promise<{ written: string[]; retimed: string[]; checked: string[] }> {
   if (!rows.length) return { written: [], retimed: [], checked: [] };
   const [supabaseAdmin, { stableHash }] = await Promise.all([import("../stories/build-admin.server").then(m => m.adminInScope()), import("../stable-json")]);
   const t = Date.now(), now = new Date(t).toISOString(), out: string[] = [];
@@ -122,9 +122,12 @@ export async function writeRecordsCounted(rows: { key: string; body: unknown; so
   }
   await flush();
   const source = rows[0]!.source.slice(0, 60);
-  const marks = o.set ? [{ key: o.set, checked_at: now, source }] : checked.map(r => ({ key: r.key, checked_at: now, source }));
+  // With a print, every record computed (changed, re-timed or only checked) gets its check row: the print is of the compute, not of the write.
+  const marks = o.print != null
+    ? (o.set ? [o.set] : keys).map(key => ({ key, checked_at: now, source, print: o.print as never, scratch_at: now }))
+    : o.set ? [{ key: o.set, checked_at: now, source }] : checked.map(r => ({ key: r.key, checked_at: now, source }));
   if (marks.length) {
-    const { error } = await supabaseAdmin.from("read_record_checks").upsert(marks, { onConflict: "key" });
+    const { error } = await supabaseAdmin.from("read_record_checks").upsert(marks as never, { onConflict: "key" });
     if (error) throw new Error("read_record_checks write failed");
   }
   return { written: out, retimed: retime.map(r => r.key), checked: checked.map(r => r.key) };
@@ -140,15 +143,40 @@ export async function recentCuts(now = Date.now()): Promise<Map<string, string>>
   return cutsFromRuns((data ?? []) as unknown as { at: string; cut: unknown }[]);
 }
 export async function recordChecks(): Promise<Map<string, string>> {
+  return new Map([...(await recordChecksWithPrints())].map(([k, v]) => [k, v.checked_at]));
+}
+/** Roadmap 3 part 2 · the same read with each row's stored print and the time of its last compute from scratch (records/prints.ts). */
+export type CheckRow = { checked_at: string; print: unknown; scratch_at: string | null };
+export async function recordChecksWithPrints(): Promise<Map<string, CheckRow>> {
   const supabaseAdmin = await (await import("../stories/build-admin.server")).adminInScope();
-  const out = new Map<string, string>();
+  const out = new Map<string, CheckRow>();
   for (let from = 0; from < 5000; from += 1000) {
-    const { data, error } = await supabaseAdmin.from("read_record_checks").select("key,checked_at").order("key").range(from, from + 999);
+    const { data, error } = await supabaseAdmin.from("read_record_checks").select("key,checked_at,print,scratch_at").order("key").range(from, from + 999);
     if (error) throw new Error("read_record_checks read failed");
-    for (const r of data ?? []) out.set(r.key, r.checked_at);
+    for (const r of data ?? []) out.set(r.key, { checked_at: r.checked_at, print: r.print, scratch_at: r.scratch_at });
     if (!data || data.length < 1000) break;
   }
   return out;
+}
+/** Roadmap 3 part 2 · every source table's write count and newest row and the brand list's content print, in one request
+ *  (`read_record_sources()`, service role). Throws when unreadable: the sweep then treats every record as due by its own time. */
+export async function recordSources(): Promise<unknown> {
+  const supabaseAdmin = await (await import("../stories/build-admin.server")).adminInScope();
+  const { data, error } = await supabaseAdmin.rpc("read_record_sources");
+  if (error) throw new Error("read_record_sources read failed");
+  return data;
+}
+/** Roadmap 3 part 2 · a record (or whole per-brand set, by kind) whose print has not moved: its check is recorded and the rows named
+ *  in `retime` (those in the last fifth of their limit) have their time moved. No body, hash or print is read or written. */
+export async function markUnchanged(what: string, retime: string[], source: string): Promise<void> {
+  const supabaseAdmin = await (await import("../stories/build-admin.server")).adminInScope();
+  const now = new Date().toISOString();
+  for (let i = 0; i < retime.length; i += 100) {
+    const { error } = await supabaseAdmin.from("read_records").update({ computed_at: now }).in("key", retime.slice(i, i + 100));
+    if (error) throw new Error("read_records time write failed");
+  }
+  const { error } = await supabaseAdmin.from("read_record_checks").upsert({ key: what, checked_at: now, source: source.slice(0, 60) }, { onConflict: "key" });
+  if (error) throw new Error("read_record_checks write failed");
 }
 /** D1c · the newest real change of one record's body (null before D1c or when missing): cards are dirtied by a changed signals record,
  *  not by its re-timing. */
@@ -156,6 +184,13 @@ export async function changedAt(key: string): Promise<string | null> {
   const { data, error } = await supabaseAnon().from("read_records").select("changed_at").eq("key", key).maybeSingle();
   if (error) throw error;
   return (data as { changed_at: string | null } | null)?.changed_at ?? null;
+}
+/** Roadmap 3 part 2 · the newest real change of several records, in one request (a key with no row or no recorded change: null). */
+export async function changedAtOf(keys: readonly string[]): Promise<Record<string, string | null>> {
+  const { data, error } = await supabaseAnon().from("read_records").select("key,changed_at").in("key", [...keys]);
+  if (error) throw error;
+  const by = new Map(((data ?? []) as { key: string; changed_at: string | null }[]).map(r => [r.key, r.changed_at]));
+  return Object.fromEntries(keys.map(k => [k, by.get(k) ?? null]));
 }
 /** D1c · the brands still tracked (health leaves stored rows of other brands out of its ages). */
 export async function trackedDomains(): Promise<Set<string>> {
