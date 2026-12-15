@@ -93,6 +93,19 @@ export function dbHealth(probes: readonly Probe[], load: LoadFacts | null, now: 
   return { state: worst(answer.state, connections.state, write_log.state, biggest_job.state, skipped_slow.state), answer, connections, write_log, disk_speed, biggest_job, skipped_slow, load_read: !!load, ...(sweep !== undefined ? { records_sweep: sweepLine(sweep, now) } : {}) };
 }
 
+/** One alert per restart. The write-log counters carry the time they last started from zero (`wal_since`); Postgres keeps them over a
+ *  clean restart, so a new start time means the database came back from an unclean one (or someone reset the counters). Found on
+ *  15 Dec 2026: three such restarts in six days (9, 13 and 14 Dec) had left no failed job run and no alert, only skipped job slots.
+ *  Due for three hours after the start (the health check runs every few minutes); the key is the start time, so every server that
+ *  sees it writes the same row once. It is not folded into the database's state: by the time it can be read, the database answers. */
+export const RESTART_ALERT_MS = 3 * 3_600_000;
+export function restartAlert(load: Pick<LoadFacts, "wal_since"> | null, now: number): { level: "warn"; key: string; line: string } | null {
+  const t = load?.wal_since ? Date.parse(load.wal_since) : NaN;
+  if (!Number.isFinite(t) || t > now + 60_000 || now - t > RESTART_ALERT_MS) return null;
+  const at = new Date(t).toISOString();
+  return { level: "warn", key: `db:restart:${at.slice(0, 16)}`, line: `The database's counters started again from zero at ${at.slice(11, 16)} UTC on ${at.slice(0, 10)}. Postgres keeps them over a clean restart, so the database came back from an unclean one (or the counters were reset by hand). Job runs due in those minutes left no row.` };
+}
+
 /** One engineering alert per level per hour (the key's hour is the episode's), for a warn lasting five minutes or any bad. */
 export function alertDue(state: DbState, warnSince: number | null, now: number): { level: "warn" | "bad"; key: string } | null {
   const hour = new Date(now).toISOString().slice(0, 13);

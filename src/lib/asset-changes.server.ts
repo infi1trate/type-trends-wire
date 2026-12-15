@@ -14,13 +14,26 @@ export async function measureAsset(db: Admin, path: string, data: Uint8Array): P
   const { error } = await db.from("asset_grids").upsert({ path, grid: encodeGrid(g), spread: gridSpread(g), method: "rgb32-white" }, { onConflict: "path" });
   if (error) throw new Error("asset_grids write failed");
 }
+type PathPage = PromiseLike<{ data: { path: string }[] | null; error: unknown }>;
+export type PathReader = { from: (t: "brand_assets" | "asset_grids") => { select: (c: "path") => { order: (c: string, o?: { ascending: boolean }) => { range: (f: number, t: number) => PathPage } } } };
+/** The stored icons and cards (newest first) that have no grid yet. Both lists are read in pages.
+ *  15 Dec 2026: the grid list was asked for with `.limit(5000)`, but the data API answers 1,000 rows a request whatever the limit says
+ *  (paged.ts). Past 1,000 grids (1,250 that day) every grid beyond the first thousand looked missing, so the sweep downloaded and
+ *  measured the same 250 pictures again every five minutes and rewrote their rows: 3,387 rewrites and no new row in 32 hours. */
+export async function pendingAssetPaths(db: PathReader): Promise<string[]> {
+  const [a, g] = await Promise.all([
+    pagedRows<{ path: string }>((f, t) => db.from("brand_assets").select("path").order("id", { ascending: false }).range(f, t), 5000),
+    pagedRows<{ path: string }>((f, t) => db.from("asset_grids").select("path").order("path").range(f, t)),
+  ]);
+  if (a.error || g.error) throw new Error("asset lookup failed");
+  const have = new Set(g.data.map(r => r.path));
+  return a.data.map(r => r.path).filter(p => !have.has(p));
+}
 /** The sweep: stored icons and cards without a grid, measured until `limitMs` has passed. */
 export async function measurePendingAssets(o: { limitMs?: number } = {}): Promise<{ measured: number; pending: number }> {
   const start = Date.now(), limit = o.limitMs ?? ASSET_SWEEP_MS;
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
-  const [a, g] = await Promise.all([db.from("brand_assets").select("path").order("id", { ascending: false }).limit(2000), db.from("asset_grids").select("path").limit(5000)]);
-  if (a.error || g.error) throw new Error("asset lookup failed");
-  const have = new Set((g.data ?? []).map(r => r.path)), todo = (a.data ?? []).map(r => r.path).filter(p => !have.has(p));
+  const todo = await pendingAssetPaths(db as unknown as PathReader);
   let measured = 0;
   for (const path of todo) {
     if (Date.now() - start > limit) break;

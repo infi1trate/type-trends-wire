@@ -52,6 +52,7 @@ let loadInFlight: Promise<void> | null = null;
 let warnSince: number | null = null;
 let sentKey: string | null = null;
 let pendingAlert: { level: "warn" | "bad"; key: string; line: string; reading: unknown } | null = null;
+let restartKey: string | null = null;
 /** The load counts (anonymous db_load_facts(), counts only), at most once a minute per server; a late read leaves the last one. */
 async function readLoad(): Promise<void> {
   if (load && Date.now() - load.at < 60_000) return;
@@ -86,6 +87,9 @@ async function dbBlock(): Promise<DbBlock> {
     pendingAlert = { ...due, line: `Database ${due.level} at ${new Date(now).toISOString().slice(11, 16)} UTC: ${lines}`, reading: { answer: out.answer, connections: out.connections.open, mb_hour: out.write_log.mb_hour, biggest_job: out.biggest_job.job, skipped: out.skipped_slow.count } };
   }
   if (pendingAlert && probe.ok) { const a = pendingAlert; pendingAlert = null; sentKey = a.key; void import("./db-desk.server").then(m => m.writeDbAlert(a)); }
+  // A restart is its own alert (db-health.ts restartAlert): once per server and start time; the row's key makes it one row in all.
+  const restarted = h.restartAlert(facts, now);
+  if (restarted && probe.ok && restartKey !== restarted.key) { restartKey = restarted.key; void import("./db-desk.server").then(m => m.writeDbAlert({ ...restarted, reading: { wal_since: facts?.wal_since ?? null } })); }
   return { ...out, safe_mode: safe };
 }
 /** The job facts for the status bar, launch and desk readers: never throws (a failed read is "down" with no jobs, and is not kept). */

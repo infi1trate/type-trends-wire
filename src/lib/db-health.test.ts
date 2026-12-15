@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertDue, answerLine, dbHealth, nextSafeMode, SAFE_OFF } from "./db-health";
+import { alertDue, answerLine, dbHealth, nextSafeMode, restartAlert, RESTART_ALERT_MS, SAFE_OFF } from "./db-health";
 
 const NOW = Date.parse("2026-11-23T06:00:00Z");
 const p = (agoS: number, ms: number, ok = true) => ({ at: NOW - agoS * 1000, ms, ok });
@@ -60,5 +60,24 @@ describe("D1 Part 6 · safe mode", () => {
     expect(s).toMatchObject({ changed: "entered", next: { on: true, by: "owner" } });
     s = nextSafeMode(s.next, "ok", true, NOW + 3600_000, { on: true, why: "maintenance" }); expect(s.next.on).toBe(true);
     s = nextSafeMode(s.next, "ok", true, NOW + 3600_000, { on: false, why: "done" }); expect(s).toMatchObject({ changed: "left", next: { on: false } });
+  });
+});
+
+// 15 Dec 2026 · three unclean restarts in six days left no failed run and no alert.
+describe("a restart is an alert of its own", () => {
+  const T0 = Date.parse("2026-12-14T12:43:10Z");
+  it("is due once the counters' start time is new, keyed by that time", () => {
+    const a = restartAlert({ wal_since: "2026-12-14T12:43:10.123+00:00" }, T0 + 4 * 60_000);
+    expect(a?.level).toBe("warn");
+    expect(a?.key).toBe("db:restart:2026-12-14T12:43");
+    expect(a?.line).toContain("12:43 UTC on 2026-12-14");
+    expect(restartAlert({ wal_since: "2026-12-14T12:43:10+00:00" }, T0 + 60 * 60_000)?.key).toBe(a?.key); // the same row from every server
+  });
+  it("is not due long after, without a start time, or for a time that cannot be", () => {
+    expect(restartAlert({ wal_since: "2026-12-14T12:43:10+00:00" }, T0 + RESTART_ALERT_MS + 1_000)).toBeNull();
+    expect(restartAlert({ wal_since: null }, T0)).toBeNull();
+    expect(restartAlert(null, T0)).toBeNull();
+    expect(restartAlert({ wal_since: "not a time" }, T0)).toBeNull();
+    expect(restartAlert({ wal_since: "2026-12-14T14:00:00+00:00" }, T0)).toBeNull(); // in the future
   });
 });
