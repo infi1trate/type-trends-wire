@@ -58,7 +58,7 @@ async function realDeps(): Promise<RemovalDeps> {
 
 /** The newest removal of an app or a work (service role; both tables are small). Jobs only. */
 const newestRemoval = memo(30_000, async (): Promise<number> => {
-  const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
+  const db = await (await import("./stories/build-admin.server")).adminInScope(); // counted when a sweep asks (Roadmap 3 part 2)
   const [a, b] = await Promise.all([
     db.from("app_icons").select("removed_at").not("removed_at", "is", null).order("removed_at", { ascending: false }).limit(1),
     db.from("art_works").select("removed_at").not("removed_at", "is", null).order("removed_at", { ascending: false }).limit(1),

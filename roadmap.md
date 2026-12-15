@@ -357,3 +357,8 @@
 - [x] Four-page desktop/phone check; inserted 38 additional example brands, Stripe card, 12 example changes and third wire item.
 - [ ] Read-back of new directory/card/tape examples — existing cached pages still showed old content; no cache/performance changes within this pack.
 - [ ] Example picture/logo media and matched CLS/performance audit — credit cap; no publish/accept.
+
+## Roadmap 3 · phase 1, part 2 · the stored-pages sweep
+- [x] Turn 1 · A: the sweep counts its requests (per pass, per target, per record beside `took`, per part of the studies' shared input); tests
+- [ ] Turn 1 · B: design reported (prints per kind, safety net, shared input, SQL); waits on the owner's approval of the design and its migration
+- [ ] Turn 2: build the design (compute only when a source moved; shared input not re-read from every brand each pass)

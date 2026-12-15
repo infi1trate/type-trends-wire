@@ -92,7 +92,7 @@ export async function writeRecords(rows: { key: string; body: unknown; source: s
  *  body also records `changed_at`, so a re-timed body never looks like a change to what depends on it. */
 export async function writeRecordsCounted(rows: { key: string; body: unknown; source: string }[], o: { set?: string } = {}): Promise<{ written: string[]; retimed: string[]; checked: string[] }> {
   if (!rows.length) return { written: [], retimed: [], checked: [] };
-  const [{ supabaseAdmin }, { stableHash }] = await Promise.all([import("@/integrations/supabase/client.server"), import("../stable-json")]);
+  const [supabaseAdmin, { stableHash }] = await Promise.all([import("../stories/build-admin.server").then(m => m.adminInScope()), import("../stable-json")]);
   const t = Date.now(), now = new Date(t).toISOString(), out: string[] = [];
   // 1 Dec · "nothing" is stored as the marker (records.ts NONE_BODY): the column takes no NULL, and a failed write left the old body up.
   const hashed = await Promise.all(rows.map(async r => { const body = storedBody(r.body); return { ...r, body, hash: await stableHash(body) }; }));
@@ -133,14 +133,14 @@ export async function writeRecordsCounted(rows: { key: string; body: unknown; so
 /** 6 Dec · the steps cut off at a pass's deadline in the last two hours and when (records.ts `restsAfterCut`), read from the sweep's
  *  run rows: at most a few dozen small rows by the (at, job) index. Service role (the table is private). */
 export async function recentCuts(now = Date.now()): Promise<Map<string, string>> {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const supabaseAdmin = await (await import("../stories/build-admin.server")).adminInScope();
   const { data, error } = await supabaseAdmin.from("job_runs").select("at,cut:detail->cut").eq("job", "records-refresh").eq("phase", "finish")
     .gte("at", new Date(now - CUT_REST_MS).toISOString()).order("at", { ascending: false }).limit(60);
   if (error) throw new Error("job_runs cut read failed");
   return cutsFromRuns((data ?? []) as unknown as { at: string; cut: unknown }[]);
 }
 export async function recordChecks(): Promise<Map<string, string>> {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const supabaseAdmin = await (await import("../stories/build-admin.server")).adminInScope();
   const out = new Map<string, string>();
   for (let from = 0; from < 5000; from += 1000) {
     const { data, error } = await supabaseAdmin.from("read_record_checks").select("key,checked_at").order("key").range(from, from + 999);

@@ -20,3 +20,16 @@ export function meteredAdmin(meter: RequestMeter): Admin {
   };
   return createClient<Database>(url, key, { global: { fetch: meteredFetch(meter, send) }, auth: { persistSession: false, autoRefreshToken: false } }) as unknown as Admin;
 }
+
+/** Roadmap 3 part 2 · the service-role client for a call that may be counted: the shared client, or, inside a meter's scope (the
+ *  stored-pages sweep), a client that counts on that meter (one per meter). */
+const scoped = new WeakMap<RequestMeter, Admin>();
+export async function adminInScope(): Promise<Admin> {
+  // A test that stands in for the public client module has no scope: the shared client.
+  let m: RequestMeter | undefined;
+  try { m = (await import("../mcp/supabase")).meterInScope(); } catch { m = undefined; }
+  if (!m) return (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  let c = scoped.get(m);
+  if (!c) scoped.set(m, c = meteredAdmin(m));
+  return c;
+}

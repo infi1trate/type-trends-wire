@@ -4,7 +4,7 @@ import type { IconIn } from "./measure";
 
 const COLS = "app_id,rank,name,maker,link,palette,genre_id,genre_name,week";
 export async function newestIconWeek(): Promise<IconIn[]> {
-  const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
+  const db = await (await import("../stories/build-admin.server")).adminInScope(); // counted when a sweep asks (Roadmap 3 part 2)
   const top = await db.from("app_icons").select("week").is("removed_at", null).order("week", { ascending: false }).limit(1);
   if (top.error) throw new Error("Icon read failed");
   const week = top.data?.[0]?.week;

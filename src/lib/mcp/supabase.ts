@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 function configuredEnv(names: string[]): string | undefined {
@@ -13,8 +14,8 @@ export type RequestMeter = { requests: number; most: number; out: number; /** Re
 export const newRequestMeter = (parent?: RequestMeter): RequestMeter => ({ requests: 0, most: 0, out: 0, by: {}, ms: {}, slowest: null, last: null, ...(parent ? { parent } : {}) });
 /** A build's finish-row numbers from its meter (every client): build_requests, build_most_at_once, all_req_<target>, req_ms_<target>,
  *  req_slowest and req_slowest_ms. Pure. */
-export function meterDetail(m: RequestMeter): Record<string, number | string> {
-  return { build_requests: m.requests, build_most_at_once: m.most,
+export function meterDetail(m: RequestMeter, /** "build" for the story build, "sweep" for the stored-pages sweep. */ name = "build"): Record<string, number | string> {
+  return { [`${name}_requests`]: m.requests, [`${name}_most_at_once`]: m.most,
     ...Object.fromEntries(Object.entries(m.by).map(([k, n]) => [`all_req_${k}`, n])), ...Object.fromEntries(Object.entries(m.ms).map(([k, n]) => [`req_ms_${k}`, Math.round(n)])),
     ...(m.slowest ? { req_slowest: m.slowest.target, req_slowest_ms: Math.round(m.slowest.ms) } : {}) };
 }
@@ -35,6 +36,25 @@ export function meteredFetch(m: RequestMeter, inner: typeof fetch = fetch, clock
     }
   }) as typeof fetch;
 }
+// Roadmap 3 part 2 · a meter for one call and everything it awaits (the stored-pages sweep), carried by that call's own async context:
+// off unless a caller opens a scope, and never process-wide, so a reader's page served by the same server while a sweep runs is
+// outside the scope and is not counted. The sweep's computes are the pages' own loaders (65 files ask `supabaseAnon()` with no
+// argument), so the meter rides the call instead of being handed down through each of them.
+const scope = new AsyncLocalStorage<RequestMeter>();
+/** Run `f` with `m` counting every request made inside it by a `supabaseAnon()` client that was given no meter of its own. */
+export const withMeter = <T>(m: RequestMeter, f: () => T): T => scope.run(m, f);
+/** The meter of the call in progress, if a caller opened one. */
+export const meterInScope = (): RequestMeter | undefined => scope.getStore();
+/** One part of a counted call: `f` under a child of the meter in scope; when it settles, its requests and summed header ms are put
+ *  in `into` under `name`. With no meter in scope it only runs `f`. */
+export function countedPart<T>(name: string, into: { reqs: Record<string, number>; req_ms: Record<string, number> }, f: () => PromiseLike<T>): Promise<T> {
+  const outer = scope.getStore();
+  if (!outer) return Promise.resolve(f());
+  const m = newRequestMeter(outer);
+  return Promise.resolve(scope.run(m, f)).finally(() => { into.reqs[name] = m.requests; into.req_ms[name] = Math.round(Object.values(m.ms).reduce((a, b) => a + b, 0)); });
+}
+/** A client's fetch that counts on the meter in scope at the moment of each request (none: the plain fetch). */
+const scopedFetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => { const m = scope.getStore(); return m ? meteredFetch(m)(input, init) : fetch(input, init); }) as typeof fetch;
 export function supabaseAnon(o: { meter?: RequestMeter } = {}) {
   const url = configuredEnv(['SUPABASE_URL', 'VITE_SUPABASE_URL']);
   let key = configuredEnv(['SUPABASE_PUBLISHABLE_KEY','VITE_SUPABASE_PUBLISHABLE_KEY']);
@@ -45,5 +65,5 @@ export function supabaseAnon(o: { meter?: RequestMeter } = {}) {
   }
   key ??= configuredEnv(['SUPABASE_ANON_KEY','VITE_SUPABASE_ANON_KEY']);
   if (!url || !key) throw new Error('Public database configuration missing');
-  return createClient<Database>(url,key,{ auth: {persistSession:false,autoRefreshToken:false}, ...(o.meter ? { global: { fetch: meteredFetch(o.meter) } } : {}) });
+  return createClient<Database>(url,key,{ auth: {persistSession:false,autoRefreshToken:false}, global: { fetch: o.meter ? meteredFetch(o.meter) : scopedFetch } });
 }

@@ -23,7 +23,8 @@ type Deps = {
 };
 const DEPS: Deps = {
   build: async (job, t0, limitMs, tailUntil) => (await import("../stories/build.server")).afterJob(job, t0, { limitMs, ...(tailUntil ? { tailUntil } : {}) }),
-  sweep: async (job, start, limitMs, force, metas, forceSince) => (await import("../records/refresh.server")).refreshAfterJob(job, start, { limitMs, ...(forceSince !== undefined ? { forceSince } : force ? { force } : {}), ...(metas ? { metas } : {}) }),
+  // Roadmap 3 part 2 · the pass is counted: its own meter, for this call only.
+  sweep: async (job, start, limitMs, force, metas, forceSince) => (await import("../records/refresh.server")).refreshAfterJob(job, start, { limitMs, meter: (await import("../mcp/supabase")).newRequestMeter(), ...(forceSince !== undefined ? { forceSince } : force ? { force } : {}), ...(metas ? { metas } : {}) }),
   urgent: async () => {
     if (underTest()) return { keys: [], metas: null };
     const [{ recordMetas }, { sweepUrgent }] = await Promise.all([import("../records/store.server"), import("../records/records")]);

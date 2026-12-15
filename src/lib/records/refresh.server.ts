@@ -10,7 +10,7 @@ import { pagedRows } from "../paged";
 import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** Roadmap 3 part 2 · requests each finished step made (keyed like `took`), when the pass is counted (`meter`). */ reqs?: Record<string, number>; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
@@ -145,12 +145,14 @@ export type RefreshOptions = { job: string; deadline: number; domains?: string[]
    *  every pass until one pass finished whole, and at 566 brands no pass can (about 70 s of work in 10 to 20 s): from 29 Nov 5:01 am to
    *  4 Dec every pass was forced, every record was recomputed whenever it was reached, and the mark never cleared. */
   forceSince?: number; only?: "captured"; now?: () => number; deps?: Partial<RefreshDeps>; estimates?: Partial<Record<string, number>>;
+  /** Roadmap 3 part 2 · count the pass's requests on this meter (default: not counted). The caller opens its scope (`withMeter`); each step then counts on a child of it. */ meter?: import("../mcp/supabase").RequestMeter;
   /** D1c · the record times the pass already read (to decide the sweep was urgent), so they are not read twice. */ metas?: readonly RecordMeta[] | { key: string; computed_at: string }[] };
 /** Rewrite what is due (or forced) until the deadline. `domains`: brands just captured, whose cards are rewritten first.
  *  `only: "captured"`: those cards and nothing else (a crawl batch). */
 export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> {
   const now = o.now ?? Date.now, deps: RefreshDeps = { ...DEFAULT_DEPS, ...o.deps }, out: RefreshResult = { written: [], retimed: [], checked: [], skipped: 0, timed_out: false, errors: [], cut: [], overdue_tried: [] };
   const left = () => o.deadline - now();
+  const counting = o.meter ? await import("../mcp/supabase") : null;
   const write = async (rows: Row[], wo?: { set?: string }) => {
     if (!rows.length) return;
     const r = await deps.write(rows.map(x => ({ ...x, source: o.job })), wo);
@@ -161,14 +163,15 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
   const attempt = async (what: string, f: () => Promise<void>, urgent = false): Promise<boolean> => {
     const est = estimateOf(what, o.estimates);
     if (urgent ? left() <= 0 : left() < est) { out.timed_out = true; out.skipped++; return false; }
-    const t0 = now();
+    const t0 = now(), m = o.meter && counting ? counting.newRequestMeter(o.meter) : null;
     try {
-      const r = await within(left(), f());
+      const r = await within(left(), m && counting ? counting.withMeter(m, f) : f());
       const took = now() - t0;
       if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(what, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
       // A sixth of headroom: a study that took 9.5 s was started again with 9.6 s left, ran 10.2 s and was cut (20 of 64 sweeps on 2–3 Dec).
       learned.set(what, Math.ceil(took * LEARN_HEADROOM));
       (out.took ??= {})[what] = took;
+      if (m) (out.reqs ??= {})[what] = m.requests;
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
   };
@@ -303,19 +306,20 @@ export const sweepNote = (job: string, r: Pick<RefreshResult, "written" | "retim
 const MIN_LEFT_MS = 6_000, MIN_LEFT_CAPTURED_MS = 1_000;
 /** The end of a job's call: whatever time the call has left (CALL_BUDGET_MS minus a safety margin, or `limitMs` from `jobStartedAt`
  *  when shorter) goes to records. Never throws. */
-export async function refreshAfterJob(job: string, jobStartedAt: number, o: { domains?: string[]; force?: boolean; forceSince?: number; only?: "captured"; limitMs?: number; deps?: Partial<RefreshDeps>; metas?: NonNullable<RefreshOptions["metas"]> } = {}): Promise<RefreshResult | null> {
+export async function refreshAfterJob(job: string, jobStartedAt: number, o: { domains?: string[]; force?: boolean; forceSince?: number; only?: "captured"; limitMs?: number; deps?: Partial<RefreshDeps>; metas?: NonNullable<RefreshOptions["metas"]>; /** Roadmap 3 part 2 · count this pass (see RefreshOptions.meter); its numbers go in the finish row. */ meter?: import("../mcp/supabase").RequestMeter } = {}): Promise<RefreshResult | null> {
   try {
     const { limitMs, ...rest } = o;
     const deadline = Math.min(jobStartedAt + CALL_BUDGET_MS - 5_000, limitMs !== undefined ? jobStartedAt + limitMs : Infinity);
     if (deadline - Date.now() < (o.only === "captured" ? MIN_LEFT_CAPTURED_MS : MIN_LEFT_MS)) return null;
     // N4c · a job run row for the sweep (not for tests, which inject deps).
     const run = o.deps ? null : await (await import("../jobs/runs.server")).startRun("records-refresh", { note: job });
-    const r = await refreshRecords({ job, deadline, ...rest });
+    const counted = o.meter ? await import("../mcp/supabase") : null;
+    const r = await (counted && o.meter ? counted.withMeter(o.meter, () => refreshRecords({ job, deadline, ...rest })) : refreshRecords({ job, deadline, ...rest }));
     // 6 Dec · when this pass loaded the studies' shared input, the run row says how long each part of the load took and how much it read.
     const input = o.deps ? undefined : await import("../data-stories/data.server").then(m => m.dataInputLoad()).catch(() => undefined);
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows } } : {}) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(counted && o.meter ? { reqs: r.reqs ?? {}, ...counted.meterDetail(o.meter, "sweep") } : {}), ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows, ...(input.reqs ? { reqs: input.reqs, req_ms: input.req_ms ?? {} } : {}) } } : {}) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }
