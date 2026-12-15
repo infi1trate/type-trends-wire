@@ -20,6 +20,13 @@ export const INPUT_TABLES = {
   // The live rebrands without their wire match: measured changes, their checks and marks, the captures and tags they cite, the brands
   // and the Google font list (the forecast run is in the print's extra; the wire is matched at build time and is not a source).
   rebrands: ["library_events", "change_checks", "library_event_marks", "library_snapshots", "library_tags", "library_sites", "font_catalog"],
+  // Roadmap 3 part 2 · the studies' shared input (data-stories/data.server.ts), stored by the stored-pages sweep only. The brand list
+  // is not a source by its write count (the table is rewritten far more often than it changes): its content print rides in the extra.
+  // The changes a study may count: measured changes, their verdicts and marks, and the captures' carousel flags.
+  "study:truth": ["library_events", "change_checks", "library_event_marks", "library_snapshots"],
+  // Every home desktop capture's brand, time and source; and the skeleton flag and palette of the captures the history rows cite.
+  "study:stamps": ["library_snapshots"],
+  "study:snaps": ["library_snapshots"],
 } as const satisfies Record<string, readonly string[]>;
 export type StoredKey = keyof typeof INPUT_TABLES;
 export type InputPrint = { v: number; src: Record<string, [number, number | string | null]> } & Record<string, unknown>;

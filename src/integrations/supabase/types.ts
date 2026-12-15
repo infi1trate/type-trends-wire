@@ -3906,17 +3906,23 @@ export type Database = {
         Row: {
           checked_at: string
           key: string
+          print: Json | null
+          scratch_at: string | null
           source: string | null
         }
         ComputedFields: never
         Insert: {
           checked_at: string
           key: string
+          print?: Json | null
+          scratch_at?: string | null
           source?: string | null
         }
         Update: {
           checked_at?: string
           key?: string
+          print?: Json | null
+          scratch_at?: string | null
           source?: string | null
         }
         Relationships: []
@@ -7013,6 +7019,7 @@ export type Database = {
         Args: { p_captured_at: string; p_points: Json; p_run_id: string }
         Returns: Json
       }
+      read_record_sources: { Args: Record<PropertyKey, never>; Returns: Json }
       records_sweep_facts: { Args: Record<PropertyKey, never>; Returns: Json }
       refresh_crawl_aggregates: {
         Args: Record<PropertyKey, never>
@@ -7125,6 +7132,23 @@ export type Database = {
         }[]
       }
       story_writer_facts: { Args: Record<PropertyKey, never>; Returns: Json }
+      study_capture_stamps: {
+        Args: { p_domain?: string; p_limit?: number; p_source?: string }
+        Returns: {
+          ats: string[]
+          domain: string
+          ids: number[]
+          source: string
+        }[]
+      }
+      study_snaps: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+          palette: Json
+          skeleton: boolean
+        }[]
+      }
       wire_picks_public: {
         Args: { p_since: string }
         Returns: {

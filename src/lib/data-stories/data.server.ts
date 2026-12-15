@@ -1,6 +1,9 @@
 // Loads what studies draw from: anonymous SELECT-only reads of public tables and views, cached. No writes, no AI. E4: measured changes
 // go through the story engine's truth rules (truth.ts: carousel, studio, integrity) before any study counts them.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { countedPart, supabaseAnon } from "../mcp/supabase";
+import { inputPrint, reusable, type StoredInput, type StoredKey } from "../stories/build-inputs";
+import type { RecordSources } from "../records/prints";
 import type { CaptureRaw } from "./templates/frames";
 import type { DataInput, EventRow, HistRow, SiteInfo, SnapMeta } from "./series";
 import { MEASURED_EVENT_TYPES } from "../rebrands";
@@ -30,37 +33,141 @@ async function snapMeta(db: Db, ids: number[]): Promise<SnapMeta[]> {
   });
   return parts.flat();
 }
+// Roadmap 3 part 2 · the shared input asks the database's functions instead of paging every brand's rows (the readers above and the
+// chunked check readers stay as the fallback when a function fails), and, inside the stored-pages sweep only, keeps three of its parts
+// in the service-role `story_build_inputs` with a print of their sources (stories/build-inputs.ts: no print, no row, another print or a
+// malformed value all mean read as before). A reader's page never opens the store: it is carried by the sweep's own call.
+export type StudyStore = { /** The pass's one sources read (records/prints.ts); null when it failed. */ sources: () => Promise<RecordSources | null>; read: () => Promise<Map<string, StoredInput>>; save: (key: StoredKey, print: unknown, value: unknown) => Promise<boolean> };
+const storeScope = new AsyncLocalStorage<StudyStore>();
+/** Run `f` (the sweep) with the studies' stored inputs readable and writable by the load it starts. */
+export const withStudyStore = <T>(st: StudyStore, f: () => T): T => storeScope.run(st, f);
+/** A value larger than this as JSON is not stored (the load then reads it each time). */
+export const STORED_MAX_BYTES = 1_000_000;
+type Stamp = { domain: string; captured_at: string; source: string };
+export type StampGroup = [domain: string, source: string, ids: number[], ats: string[]];
+/** Every home desktop capture's id and time, one row per brand and source (`study_capture_stamps`), by keyset pages of 1,000. */
+async function stampGroups(db: Db): Promise<StampGroup[]> {
+  const out: StampGroup[] = [];
+  for (let d = "", src = ""; ;) {
+    const { data, error } = await db.rpc("study_capture_stamps", { p_domain: d, p_source: src, p_limit: 1000 });
+    if (error) throw error;
+    const rows = (data ?? []) as { domain: string; source: string; ids: number[]; ats: string[] }[];
+    for (const r of rows) out.push([r.domain, r.source, r.ids, r.ats]);
+    const last = rows.at(-1);
+    if (rows.length < 1000 || !last) break;
+    d = last.domain; src = last.source;
+  }
+  return out;
+}
+/** The stamps as the paged read gave them: one row per capture, in id order. Null when a group is malformed. Pure. */
+export function stampsOf(groups: unknown): Stamp[] | null {
+  if (!Array.isArray(groups)) return null;
+  const rows: (Stamp & { id: number })[] = [];
+  for (const g of groups as unknown[]) {
+    if (!Array.isArray(g) || typeof g[0] !== "string" || typeof g[1] !== "string" || !Array.isArray(g[2]) || !Array.isArray(g[3]) || g[2].length !== g[3].length) return null;
+    for (let k = 0; k < g[2].length; k++) { const id = g[2][k], at = g[3][k]; if (typeof id !== "number" || typeof at !== "string") return null; rows.push({ id, domain: g[0], captured_at: at, source: g[1] }); }
+  }
+  return rows.sort((a, b) => a.id - b.id).map(r => ({ domain: r.domain, captured_at: r.captured_at, source: r.source }));
+}
+/** Snapshot ids per `study_snaps` call (the function answers one row per id at most, so the calls are known beforehand). */
+export const SNAP_FN_CHUNK = 1000;
+async function snapsByFn(db: Db, ids: number[]): Promise<SnapMeta[]> {
+  const [{ bounded }, { PAGES_AT_ONCE }] = await Promise.all([import("../stories/load-plan"), import("../integrity.server")]);
+  const parts = await bounded(chunked(ids, SNAP_FN_CHUNK), PAGES_AT_ONCE, async part => {
+    const { data, error } = await db.rpc("study_snaps", { p_ids: part });
+    if (error) throw error;
+    return ((data ?? []) as { id: number; skeleton: boolean; palette: unknown }[]).map(r => ({ id: r.id, skeleton: r.skeleton === true, palette: paletteOf(r.palette) }));
+  });
+  return parts.flat();
+}
+/** The stored form of the snaps: the ids asked, and per capture its id, skeleton flag and palette pairs. */
+export type SnapsKept = { ids: number[]; rows: [number, 0 | 1, [string, number][]][] };
+export const snapsKept = (ids: number[], snaps: SnapMeta[]): SnapsKept => ({ ids, rows: snaps.map(s => [s.id, s.skeleton ? 1 : 0, s.palette.map(p => [p.hex, p.share] as [string, number])]) });
+/** The stored snaps, only when they were read for exactly these ids; null otherwise or when malformed. Pure. */
+export function snapsStored(value: unknown, ids: number[]): SnapMeta[] | null {
+  const v = value as Partial<SnapsKept> | null;
+  if (!v || !Array.isArray(v.ids) || !Array.isArray(v.rows) || v.ids.length !== ids.length) return null;
+  for (let k = 0; k < ids.length; k++) if (v.ids[k] !== ids[k]) return null;
+  const out: SnapMeta[] = [];
+  for (const r of v.rows as unknown[]) {
+    if (!Array.isArray(r) || typeof r[0] !== "number" || (r[1] !== 0 && r[1] !== 1) || !Array.isArray(r[2])) return null;
+    const palette: SnapMeta["palette"] = [];
+    for (const p of r[2] as unknown[]) { if (!Array.isArray(p) || typeof p[0] !== "string" || typeof p[1] !== "number") return null; palette.push({ hex: p[0], share: p[1] }); }
+    out.push({ id: r[0], skeleton: r[1] === 1, palette });
+  }
+  return out;
+}
+/** The stored countable changes, only when every row has the fields a study reads; null otherwise. Pure. */
+export function truthStored(value: unknown): EventRow[] | null {
+  if (!Array.isArray(value)) return null;
+  for (const x of value as Record<string, unknown>[]) if (!x || typeof x["id"] !== "number" || typeof x["domain"] !== "string" || typeof x["type"] !== "string" || typeof x["source"] !== "string" || typeof x["at"] !== "string") return null;
+  return value as EventRow[];
+}
+const bytesOf = (v: unknown) => new TextEncoder().encode(JSON.stringify(v ?? null)).length;
 /** How long the last load on this server took, by part (ms), and how much it read: the sweep's run row carries it, so the slow part is
  *  read from job_runs instead of guessed. */
 export type InputLoad = { at: number; ms: Record<string, number>; rows: Record<string, number>; /** Roadmap 3 part 2 · requests per part and their summed header ms, when the load ran inside a counted call (the sweep). */ reqs?: Record<string, number>; req_ms?: Record<string, number> };
 let lastLoad: InputLoad | undefined;
 export const dataInputLoad = (): InputLoad | undefined => lastLoad;
-async function load(): Promise<DataInput> {
-  const db = supabaseAnon(), ms: Record<string, number> = {}, t0 = Date.now();
+/** `plain`: the readers as they were before part 2 (paged stamps, chunked snaps and checks), for comparisons. `store`: the stored
+ *  inputs (the sweep's); none for a reader's page. */
+export type LoadOptions = { plain?: boolean; store?: StudyStore | undefined; db?: Db };
+export async function loadDataInput(o: LoadOptions = {}): Promise<DataInput> {
+  const db = o.db ?? supabaseAnon(), ms: Record<string, number> = {}, t0 = Date.now(), fn = !o.plain;
+  // The stored inputs and the print of their sources: two small-count requests, asked once, only inside the sweep.
+  const st = fn ? o.store : undefined, used: Record<string, number> = {}, saves: Promise<unknown>[] = [];
+  const kept = st ? Promise.all([st.sources().catch(() => null), st.read().catch(() => new Map<string, StoredInput>())]) : Promise.resolve([null, new Map<string, StoredInput>()] as const);
+  const printOf = async (key: StoredKey) => { const [src] = await kept; return inputPrint(key, src, key === "study:truth" ? { sites: src?.sites ?? null } : {}); };
+  /** The stored value of `key` when its print is today's and `decode` accepts it; else `read`, saved afterwards when small enough. */
+  const keptOr = async <T, K>(key: StoredKey, decode: (v: unknown) => T | null, read: () => Promise<T>, encode: (v: T) => K): Promise<T> => {
+    if (!st) return read();
+    const [src, rows] = await kept, print = key === "study:truth" && !src?.sites ? null : await printOf(key), hit = rows.get(key);
+    if (reusable(hit, print)) { const v = decode(hit.value); if (v) { used[key] = 1; return v; } }
+    const v = await read();
+    if (print) { const value = encode(v); if (value == null) { /* read by the fallback: nothing to keep */ } else if (bytesOf(value) <= STORED_MAX_BYTES) saves.push(st.save(key, print, value).catch(() => false)); else used[`${key}:too_large`] = 1; }
+    return v;
+  };
   // Each part runs under its own count (mcp/supabase.ts `countedPart`: nothing is counted unless the caller opened a meter's scope).
   const count = { reqs: {} as Record<string, number>, req_ms: {} as Record<string, number> };
   const part = <T>(name: string, f: () => PromiseLike<T>): Promise<T> => countedPart(name, count, f);
   const timed = <T>(name: string, f: () => PromiseLike<T>): Promise<T> => part(name, f).finally(() => { ms[name] = Date.now() - t0; });
   const { readerRunId } = await import("../real-runs");
-  const [sites, history, events, runId, crops, signals, stamps] = await Promise.all([
-    part("sites", () => pages<SiteInfo>((f, t) => db.from("library_sites").select("domain,name,sector,active").order("domain").range(f, t) as never)),
+  type RawRow = { id: number; domain: string; type: string; source: string; effective_at: string | null; detected_at: string | null; snapshot_id: number | null; prev_snapshot_id: number | null; before: unknown; after: unknown };
+  const sitesP = part("sites", () => pages<SiteInfo>((f, t) => db.from("library_sites").select("domain,name,sector,active").order("domain").range(f, t) as never));
+  let eventRows = 0;
+  /** The changes a study may count: the measured changes through the truth rules. Stored whole (the result, not the raw changes). */
+  const truth = async (): Promise<EventRow[]> => {
+    const [sites, events] = await Promise.all([sitesP, timed("events", () => pages<RawRow>((f, t) => db.from("library_events").select("id,domain,type,source,effective_at,detected_at,snapshot_id,prev_snapshot_id,before,after").eq("page_type", "home").eq("viewport", "desktop").in("type", [...MEASURED_EVENT_TYPES]).order("id").range(f, t) as never))]);
+    eventRows = events.length;
+    const t2 = Date.now();
+    const raw = events.flatMap(e => { const at = e.effective_at ?? e.detected_at; return at ? [{ id: e.id, domain: e.domain, type: e.type, source: e.source, at, snapshot_id: e.snapshot_id, prev_snapshot_id: e.prev_snapshot_id, before: e.before, after: e.after }] : []; });
+    // I3b: a study counts changes of brands tracked now only.
+    const tracked = new Set(sites.filter(s => s.active).map(s => s.domain));
+    return part("truth", () => truthful(db, raw.filter(e => tracked.has(e.domain)), sites, fn)).finally(() => { ms["truth"] = Date.now() - t2; });
+  };
+  const evP = keptOr("study:truth", truthStored, truth, v => v);
+  evP.catch(() => undefined);
+  const [sites, history, ev, runId, crops, signals, stamps] = await Promise.all([
+    sitesP,
     timed("history", () => historyRows<HistRow>(db, HIST)),
-    timed("events", () => pages<{ id: number; domain: string; type: string; source: string; effective_at: string | null; detected_at: string | null; snapshot_id: number | null; prev_snapshot_id: number | null; before: unknown; after: unknown }>((f, t) => db.from("library_events").select("id,domain,type,source,effective_at,detected_at,snapshot_id,prev_snapshot_id,before,after").eq("page_type", "home").eq("viewport", "desktop").in("type", [...MEASURED_EVENT_TYPES]).order("id").range(f, t) as never)),
+    evP,
     part("run", () => readerRunId(db).catch(() => null)),
     timed("crops", () => import("../read.server").then(m => m.allCrops()).catch(() => [] as CropRow[])),
     timed("signals", () => import("../signals.server").then(m => m.latestSignals("all")).catch(() => null)),
-    timed("stamps", () => pages<{ domain: string; captured_at: string; source: string }>((f, t) => db.from("library_snapshots").select("domain,captured_at,source").eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never)),
+    timed("stamps", async (): Promise<Stamp[]> => {
+      const paged = () => pages<Stamp>((f, t) => db.from("library_snapshots").select("domain,captured_at,source").eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never);
+      if (!fn) return paged();
+      // Stored as the function's groups; the rows a study reads are rebuilt from them (same rows, in id order).
+      let groups: StampGroup[] | null = null;
+      const viaFn = async () => { groups = await stampGroups(db); const rows = stampsOf(groups); if (!rows) throw new Error("stamps malformed"); return rows; };
+      return keptOr<Stamp[], StampGroup[] | null>("study:stamps", stampsOf, () => viaFn().catch(() => { groups = null; return paged(); }), () => groups);
+    }),
   ]);
   const t1 = Date.now(), snapIds = [...new Set(history.map(r => r.snapshot_id).filter((x): x is number => x != null))];
   const [snaps, rebrands] = await Promise.all([
-    part("snaps", () => snapMeta(db, snapIds)).finally(() => { ms["snaps"] = Date.now() - t1; }),
+    part("snaps", () => (fn ? keptOr("study:snaps", v => snapsStored(v, snapIds), () => snapsByFn(db, snapIds).catch(() => snapMeta(db, snapIds)), v => snapsKept(snapIds, v)) : snapMeta(db, snapIds))).finally(() => { ms["snaps"] = Date.now() - t1; }),
     part("rebrands", () => import("../rebrands.server").then(m => m.readerRebrands()).then(r => r.rows.map(x => ({ id: x.id, domain: x.domain, at: x.confirmed_at, source: x.source }))).catch(() => [])).finally(() => { ms["rebrands"] = Date.now() - t1; }),
   ]);
-  const t2 = Date.now();
-  const raw = events.flatMap(e => { const at = e.effective_at ?? e.detected_at; return at ? [{ id: e.id, domain: e.domain, type: e.type, source: e.source, at, snapshot_id: e.snapshot_id, prev_snapshot_id: e.prev_snapshot_id, before: e.before, after: e.after }] : []; });
-  // I3b: a study counts changes of brands tracked now only.
-  const tracked = new Set(sites.filter(s => s.active).map(s => s.domain));
-  const ev: EventRow[] = await part("truth", () => truthful(db, raw.filter(e => tracked.has(e.domain)), sites));
   const t3 = Date.now();
   // 6 Dec · the museum's input is read only while MUSEUM_SHOWN is on, as the icons' is: withheld, no study, index row or view reads it
   // (registry `withheld` stands before every use), and it was the longest part of this load by far: 11.4 s of 15.0 s at 11:46 am,
@@ -70,17 +177,20 @@ async function load(): Promise<DataInput> {
     MUSEUM_SHOWN ? part("museum", () => museumInput(sites).catch(() => undefined)).finally(() => { ms["museum"] = Date.now() - t3; }) : undefined,
     part("icons", () => iconsInput().catch(() => undefined)).finally(() => { ms["icons"] = Date.now() - t3; }),
   ]);
-  ms["first"] = t1 - t0; ms["truth"] = t3 - t2; ms["art"] = Date.now() - t3; ms["all"] = Date.now() - t0;
-  lastLoad = { at: Date.now(), ms, rows: { sites: sites.length, history: history.length, snaps: snapIds.length, events: events.length, stamps: stamps.length }, ...(Object.keys(count.reqs).length ? count : {}) };
+  // A stored input computed on this load is saved before the load answers (a failed save only means it is read again next time).
+  if (saves.length) await part("save", () => Promise.all(saves));
+  ms["first"] = t1 - t0; ms["art"] = Date.now() - t3; ms["all"] = Date.now() - t0;
+  lastLoad = { at: Date.now(), ms, rows: { sites: sites.length, history: history.length, snaps: snapIds.length, events: used["study:truth"] ? ev.length : eventRows, stamps: stamps.length, ...Object.fromEntries(Object.entries(used).map(([k, n]) => [`stored_${k.replace("study:", "")}`, n])) }, ...(Object.keys(count.reqs).length ? count : {}) };
   return { ...(art ? { art } : {}), ...(icons?.length ? { icons } : {}), now: Date.now(), sites, history, snaps, captures: stamps.map(c => ({ domain: c.domain, at: c.captured_at, source: c.source })), events: ev, rebrands, crops, runId: typeof runId === "number" && runId >= 0 ? runId : null,
     headline: (signals?.signals ?? []).filter(s => s.tier === "headline").map(s => ({ key: s.key, name: s.name })) };
 }
 /** E4 · the changes a study may count (truth.ts), with the carousel flags and integrity verdicts read anonymously. */
-async function truthful(db: Db, raw: RawEvent[], sites: SiteInfo[]): Promise<EventRow[]> {
-  const [{ carouselSnapshots }, { latestChecks }] = await Promise.all([import("../carousel.server"), import("../integrity.server")]);
+async function truthful(db: Db, raw: RawEvent[], sites: SiteInfo[], /** Ask `story_build_carousel` and `story_build_checks` first (the chunked readers when one fails), as the story build does. */ fn = false): Promise<EventRow[]> {
+  const [{ carouselSnapshots }, { latestChecks, checksNow, appliedChecks }] = await Promise.all([import("../carousel.server"), import("../integrity.server")]);
+  const live = raw.filter(e => e.source === "live").map(e => e.id);
   const [carousel, checks] = await Promise.all([
-    carouselSnapshots(db, raw.flatMap(e => [e.snapshot_id, e.prev_snapshot_id])).catch(() => new Set<number>()),
-    latestChecks(db, raw.filter(e => e.source === "live").map(e => e.id)).catch(() => null),
+    carouselSnapshots(db, raw.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]), { fn }).catch(() => new Set<number>()),
+    (fn ? checksNow(db, live, null).then(appliedChecks).catch(() => latestChecks(db, live)) : latestChecks(db, live)).catch(() => null),
   ]);
   const sector = new Map(sites.map(s => [s.domain, s.sector]));
   return truthEvents(raw, { carousel, checks, sectorOf: d => sector.get(d) ?? null })
@@ -102,6 +212,7 @@ async function iconsInput(): Promise<import("../icons/measure").IconIn[] | undef
   return (await import("../icons/read.server")).newestIconWeek();
 }
 const TTL = 10 * 60_000;
+const load = () => loadDataInput({ store: storeScope.getStore() });
 const input = memo(TTL, load);
 /** Everything data stories draw from, cached per instance (settled values only; see memo.ts). */
 export const dataInput = (): Promise<DataInput> => input();

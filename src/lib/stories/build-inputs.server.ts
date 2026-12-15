@@ -10,7 +10,7 @@ export async function readBuildStore(admin: unknown): Promise<BuildStore> {
   const db = admin as Db;
   const [src, rows] = await Promise.all([
     Promise.resolve(db.rpc("story_build_sources")).then((r: { data: unknown; error: unknown }) => (r.error ? null : sourcesOf(r.data)), () => null),
-    Promise.resolve(db.from("story_build_inputs").select("key,print,value").not("key", "like", "run:%").limit(100)).then((r: { data: { key: string; print: unknown; value: unknown }[] | null; error: unknown }) => (r.error ? [] : r.data ?? []), () => []),
+    Promise.resolve(db.from("story_build_inputs").select("key,print,value").not("key", "like", "run:%").not("key", "like", "study:%").limit(100)).then((r: { data: { key: string; print: unknown; value: unknown }[] | null; error: unknown }) => (r.error ? [] : r.data ?? []), () => []),
   ]);
   return { sources: src, stored: new Map((rows as { key: string; print: unknown; value: unknown }[]).map(r => [r.key, { print: r.print, value: r.value }])) };
 }
@@ -19,6 +19,14 @@ export async function readRunSlots(admin: unknown, slots: string[]): Promise<Map
   if (!slots.length) return new Map();
   try {
     const r = await (admin as Db).from("story_build_inputs").select("key,print,value").in("key", [...new Set(slots)]);
+    return new Map(r.error ? [] : ((r.data ?? []) as { key: string; print: unknown; value: unknown }[]).map(x => [x.key, { print: x.print, value: x.value }]));
+  } catch { return new Map(); }
+}
+/** Roadmap 3 part 2 · the studies' stored inputs (`study:` keys), one request; an unreadable answer reads as none stored. The story
+ *  build's own read leaves them out (they are the sweep's, and about 1 MB together). */
+export async function readStudyInputs(admin: unknown): Promise<Map<string, StoredInput>> {
+  try {
+    const r = await (admin as Db).from("story_build_inputs").select("key,print,value").like("key", "study:%").limit(20);
     return new Map(r.error ? [] : ((r.data ?? []) as { key: string; print: unknown; value: unknown }[]).map(x => [x.key, { print: x.print, value: x.value }]));
   } catch { return new Map(); }
 }
