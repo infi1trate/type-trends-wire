@@ -94,3 +94,17 @@ export function printDecision(key: string, stored: StoredPrint | undefined, now:
   const at = stored?.scratch_at ? Date.parse(stored.scratch_at) : NaN;
   return !Number.isFinite(at) || at > t + 60_000 || t - at >= scratchLimit(key) ? "scratch" : "skip";
 }
+/** Which parts of a stored print differ from this pass's (the sweep's finish row counts them, so a table or an input record that keeps
+ *  pages from being re-timed shows by name): `src:<table>`, `rec:<input record>`, `sites`, `build`, `v`. The clock is not a part
+ *  (`printDecision` names it apart). Pure; an unreadable stored print reads as everything having moved. */
+export function printMovedBy(stored: unknown, now: RecordPrint): string[] {
+  const p = (stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {}) as Partial<RecordPrint>;
+  const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const src = obj(p.src), rec = obj(p.rec), out: string[] = [];
+  if (p.v !== now.v) out.push("v");
+  for (const t of [...new Set([...Object.keys(now.src), ...Object.keys(src)])].sort()) if (stableJson(src[t] ?? null) !== stableJson(now.src[t] ?? null)) out.push(`src:${t}`);
+  for (const k of [...new Set([...Object.keys(now.rec), ...Object.keys(rec)])].sort()) if ((rec[k] ?? null) !== (now.rec[k] ?? null)) out.push(`rec:${k}`);
+  if ((p.sites ?? null) !== (now.sites ?? null)) out.push("sites");
+  if ((p.build ?? null) !== (now.build ?? null)) out.push("build");
+  return out;
+}

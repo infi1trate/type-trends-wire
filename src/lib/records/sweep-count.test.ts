@@ -2,7 +2,7 @@
 // step beside `took`, and per part of the studies' shared input.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countedPart, meterDetail, meterInScope, newRequestMeter, supabaseAnon, withMeter } from "../mcp/supabase";
-import { refreshRecords, resetStepEstimates, type RefreshDeps } from "./refresh.server";
+import { refreshRecords, resetStepEstimates, slowLine, SLOW_STEP_MS, type RefreshDeps } from "./refresh.server";
 
 vi.mock("./store.server", () => ({ recordMetas: async () => { throw new Error("real store must not be used"); } }));
 
@@ -80,6 +80,20 @@ describe("the sweep's counts", () => {
     expect(Object.keys(r.reqs ?? {}).sort()).toEqual(Object.keys(r.took ?? {}).sort());
     expect(m.requests).toBe(4 + 2 + 3 + 1);
     expect(m.by).toEqual({ library_sites: 7, library_snapshots: 3 });
+  });
+  it("adds up every brand-card chunk of the pass, and gives a slow step a line saying where its requests went", async () => {
+    const m = newRequestMeter(); let clock = at;
+    const d = deps(), sites = ["a.com", "b.com", "c.com", "d.com", "e.com"].map(domain => ({ domain, sector: "software", last_snapshot_at: null }));
+    const r = await withMeter(m, () => refreshRecords({ job: "t", deadline: at + 600_000, now: () => clock, meter: m, deps: { ...d,
+      sites: async () => sites, card: async () => { await read("library_snapshots", 2); clock += 100; return {}; },
+      page: async () => { await read("library_snapshots", 3); await read("library_tags"); clock += SLOW_STEP_MS; return {}; } } }));
+    expect(r.cards).toEqual({ chunks: 2, ms: 500, reqs: 10 }); // five brands, four to a chunk
+    expect(r.reqs!["card-chunk"]).toBe(2); // the last chunk only, as before
+    expect(r.slow).toEqual({ "brands-index": expect.stringMatching(/^2000 ms: 4 req, \d at once; library_(snapshots 3×|tags 1×) \d+, library_(snapshots 3×|tags 1×) \d+$/) });
+  });
+  it("writes a step's requests as one line: count, most at once, the three targets with the most time", () => {
+    expect(slowLine({ requests: 9, most: 7, by: { a: 4, b: 3, c: 1, d: 1 }, ms: { a: 120.4, b: 900, c: 5, d: 30 } })).toBe("9 req, 7 at once; b 3× 900, a 4× 120, d 1× 30");
+    expect(slowLine({ requests: 0, most: 0, by: {}, ms: {} })).toBe("0 req, 0 at once");
   });
   it("counts nothing by default", async () => {
     const r = await refreshRecords({ job: "t", deadline: at + 60_000, now: () => at, deps: deps() });

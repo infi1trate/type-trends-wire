@@ -8,10 +8,21 @@
 // deadline, so no call runs past it by more than a timer tick. Card loops check the per-chunk estimate before each chunk.
 import { pagedRows } from "../paged";
 import { SHARED, brandKey, cardsDue, due, everyOf, isUrgent, lastLook, maxAgeOf, needsRetime, pageKey, PAGES, restsAfterCut, type PageKind, type RecordMeta, type SharedKey } from "./records";
-import { INPUT_RECORDS, printDecision, recordPrint, recordSourcesOf, type RecordSources, type StoredPrint } from "./prints";
+import { INPUT_RECORDS, printDecision, printMovedBy, recordPrint, recordSourcesOf, type RecordSources, type StoredPrint } from "./prints";
 import { CALL_BUDGET_MS } from "../jobs/steps";
 
-export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** Roadmap 3 part 2 · requests each finished step made (keyed like `took`), when the pass is counted (`meter`). */ reqs?: Record<string, number>; /** Roadmap 3 part 2 · due records re-timed without computing because their print had not moved; and those computed, by why: a source moved, only the clock moved, the safety net (too long since a compute from scratch), no usable print, a forced sweep or another build's copy. */ print_skipped?: number; print_moved?: number; print_clock?: number; print_scratch?: number; print_none?: number; print_forced?: number; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+export type RefreshResult = { written: string[]; /** D1b · bodies unchanged since the stored copy: only their time moved. */ retimed: string[]; /** D1c · unchanged and inside four fifths of their limit: only the check was recorded. */ checked: string[]; skipped: number; timed_out: boolean; errors: string[]; /** Steps started with time on the clock and cut off at the deadline: they wait for the next sweep. Not errors (2 Dec: 14 of 50 overnight sweeps read as failed for one slow record each). */ cut?: string[]; /** How long each finished step took, ms (the host freezes the clock while code runs, so pure computing reads short). */ took?: Record<string, number>; /** Roadmap 3 part 2 · requests each finished step made (keyed like `took`), when the pass is counted (`meter`). */ reqs?: Record<string, number>; /** Roadmap 3 part 2 · due records re-timed without computing because their print had not moved; and those computed, by why: a source moved, only the clock moved, the safety net (too long since a compute from scratch), no usable print, a forced sweep or another build's copy. */ print_skipped?: number; print_moved?: number; print_clock?: number; print_scratch?: number; print_none?: number; print_forced?: number; /** With `forceSince`: how many forced records this pass did not get done (0 = the forced sweep is finished and its mark may be cleared). */ forced_left?: number; /** Steps left alone on this pass because they were cut off recently and the pass had no room for them. */ resting?: string[]; /** 16 Dec · of the records computed because their print moved: how many had each part differ (`src:<table>`, `rec:<input record>`, `sites`, `build`, `v`; prints.ts `printMovedBy`). One record can count under several parts. */ moved_by?: Record<string, number>;
+  /** 16 Dec · every brand-card chunk of the pass together (`took` and `reqs` keep only the last chunk under `card-chunk`). */ cards?: { chunks: number; ms: number; reqs: number };
+  /** 16 Dec · a counted step that took SLOW_STEP_MS or more, or was cut off: where its requests went (`slowLine`). */ slow?: Record<string, string>;
+  /** D1b · the queue as run, and the overdue items it reached. */ order?: string[]; overdue_tried: string[] };
+/** A step this long (or cut off) gets a line in the finish row's `slow`. */
+export const SLOW_STEP_MS = 2_000;
+/** One step's requests in a line: how many, the most out at once (above six, the rest were waiting for one of the host's lanes), and
+ *  the three targets with the most request time as `target n× ms`. Pure. */
+export function slowLine(m: Pick<import("../mcp/supabase").RequestMeter, "requests" | "most" | "by" | "ms">): string {
+  const top = Object.entries(m.ms).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([t, ms]) => `${t} ${m.by[t] ?? 0}× ${Math.round(ms)}`);
+  return `${m.requests} req, ${m.most} at once${top.length ? `; ${top.join(", ")}` : ""}`;
+}
 type Site = { domain: string; sector: string; last_snapshot_at: string | null };
 type Row = { key: string; body: unknown };
 /** Everything the refresh reads, computes and writes; injectable so tests run with fake steps and a fake clock. */
@@ -179,11 +190,13 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     try {
       const r = await within(left(), m && counting ? counting.withMeter(m, f) : f());
       const took = now() - t0;
-      if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(what, Math.min(60_000, Math.max(est, took) * 1.5)); return false; }
+      if (r === TIMED_OUT) { out.timed_out = true; out.cut!.push(what); learned.set(what, Math.min(60_000, Math.max(est, took) * 1.5)); if (m && what !== "card-chunk") (out.slow ??= {})[what] = `cut at ${took} ms: ${slowLine(m)}`; return false; }
       // A sixth of headroom: a study that took 9.5 s was started again with 9.6 s left, ran 10.2 s and was cut (20 of 64 sweeps on 2–3 Dec).
       learned.set(what, Math.ceil(took * LEARN_HEADROOM));
       (out.took ??= {})[what] = took;
       if (m) (out.reqs ??= {})[what] = m.requests;
+      if (what === "card-chunk") { const c = (out.cards ??= { chunks: 0, ms: 0, reqs: 0 }); c.chunks++; c.ms += took; c.reqs += m?.requests ?? 0; }
+      else if (m && took >= SLOW_STEP_MS) (out.slow ??= {})[what] = `${took} ms: ${slowLine(m)}`;
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
   };
@@ -313,6 +326,7 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
     if (overdue(it)) out.overdue_tried.push(it.what);
     const ran = await it.run(isUrgent(x.age, x.limit), print);
     if (why && ran === true) { const k = `print_${why}` as "print_moved"; out[k] = (out[k] ?? 0) + 1; }
+    if (why === "moved" && ran === true && print) for (const part of printMovedBy(prints.get(it.what)?.print, print)) (out.moved_by ??= {})[part] = (out.moved_by[part] ?? 0) + 1;
     if (o.forceSince !== undefined && forcedDue(it) && ran !== true) out.forced_left = (out.forced_left ?? 0) + 1;
   }
   if (o.forceSince !== undefined) out.forced_left ??= 0;
@@ -374,7 +388,7 @@ export async function refreshAfterJob(job: string, jobStartedAt: number, o: { do
     const input = o.deps ? undefined : await import("../data-stories/data.server").then(m => m.dataInputLoad()).catch(() => undefined);
     console.info("records refresh", job, { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, cut: r.cut, errors: r.errors });
     // D1b · the run row names its errors and what it only re-timed, so a stuck sweep is readable from job_runs and health alone.
-    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(counted && o.meter ? { reqs: r.reqs ?? {}, ...counted.meterDetail(o.meter, "sweep") } : {}), print_skipped: r.print_skipped ?? 0, print_moved: r.print_moved ?? 0, print_clock: r.print_clock ?? 0, print_scratch: r.print_scratch ?? 0, print_none: r.print_none ?? 0, ...(r.print_forced ? { print_forced: r.print_forced } : {}), ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows, ...(input.reqs ? { reqs: input.reqs, req_ms: input.req_ms ?? {} } : {}) } } : {}) });
+    await run?.finish(r.errors.length === 0, sweepNote(job, r), { written: r.written.length, retimed: r.retimed.length, checked: r.checked.length, skipped: r.skipped, timed_out: r.timed_out, errors: r.errors.slice(0, 8), cut: (r.cut ?? []).slice(0, 8), took: r.took ?? {}, ...(counted && o.meter ? { reqs: r.reqs ?? {}, ...counted.meterDetail(o.meter, "sweep") } : {}), print_skipped: r.print_skipped ?? 0, print_moved: r.print_moved ?? 0, print_clock: r.print_clock ?? 0, print_scratch: r.print_scratch ?? 0, print_none: r.print_none ?? 0, ...(r.print_forced ? { print_forced: r.print_forced } : {}), ...(r.moved_by ? { moved_by: r.moved_by } : {}), ...(r.cards ? { cards: r.cards } : {}), ...(r.slow ? { slow: Object.fromEntries(Object.entries(r.slow).slice(0, 8)) } : {}), ...(r.forced_left !== undefined ? { forced_left: r.forced_left } : {}), ...(r.resting?.length ? { resting: r.resting.slice(0, 8) } : {}), overdue_tried: r.overdue_tried.slice(0, 20), order: (r.order ?? []).slice(0, 30), ...(input && input.at >= jobStartedAt ? { input: { ms: input.ms, rows: input.rows, ...(input.reqs ? { reqs: input.reqs, req_ms: input.req_ms ?? {} } : {}) } } : {}) });
     return r;
   } catch (e) { console.error("records refresh failed", job, short(e)); return null; }
 }

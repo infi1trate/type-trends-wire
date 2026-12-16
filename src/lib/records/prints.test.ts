@@ -3,7 +3,7 @@
 // rest without computing. Everything else computes: no print, a malformed one, a moved table (a smaller count too), the clock at the
 // kind's grain, the build, a changed input record, the safety net, a failed sources read, a forced sweep.
 import { describe, expect, it, vi } from "vitest";
-import { BRAND_SCRATCH_MS, INPUT_RECORDS, PRINT_VERSION, RECORD_PRINTS, clockAt, printDecision, recordPrint, recordSourcesOf, scratchLimit, type RecordSources } from "./prints";
+import { BRAND_SCRATCH_MS, INPUT_RECORDS, PRINT_VERSION, RECORD_PRINTS, clockAt, printDecision, printMovedBy, recordPrint, recordSourcesOf, scratchLimit, type RecordSources } from "./prints";
 import { PAGES, PER_BRAND, SHARED, maxAgeOf, type RecordKind } from "./records";
 import { refreshRecords, type RefreshDeps } from "./refresh.server";
 
@@ -111,6 +111,25 @@ describe("the print of a record kind", () => {
   });
 });
 
+describe("which part of a print moved", () => {
+  const print = recordPrint("gallery:x", sources(), T0, BUILD, { signals: "a", "site-index": "b", rebrands: null, "quarter-series": null })!;
+  it("names nothing for an equal print or a clock that moved alone", () => {
+    expect(printMovedBy(JSON.parse(JSON.stringify(print)), print)).toEqual([]);
+    expect(printMovedBy({ ...print, clock: "2020-01-01T00" }, print)).toEqual([]);
+  });
+  it("names each table, input record, the brand list and the build", () => {
+    const s = sources(); s.writes["asset_grids"]! += 3; s.newest["library_events"] = 501; s.sites = "s2";
+    const now = recordPrint("gallery:x", s, T0, "abcdef2", { signals: "a2", "site-index": "b", rebrands: null, "quarter-series": "q" })!;
+    expect(printMovedBy(print, now)).toEqual(["src:asset_grids", "src:library_events", "rec:quarter-series", "rec:signals", "sites", "build"]);
+  });
+  it("reads an unusable stored print as everything moved, and a table on one side only as moved", () => {
+    const all = printMovedBy(null, print);
+    expect(all).toEqual(expect.arrayContaining(["v", "src:asset_grids", "rec:signals", "sites", "build"]));
+    expect(printMovedBy([1], print)).toEqual(all);
+    expect(printMovedBy({ ...print, src: { ...print.src, gone_table: [1, null] } }, print)).toEqual(["src:gone_table"]);
+  });
+});
+
 /** A sweep over a memory store: which records were computed, which were only marked unchanged. */
 function sweep() {
   const st = { now: T0, src: sources() as RecordSources | null, fail: false, changed: {} as Record<string, string | null>, computed: [] as string[], written: [] as string[], unchanged: [] as [string, string[]][],
@@ -174,6 +193,20 @@ describe("the sweep with prints", () => {
       expect([t, st.computed.sort()]).toEqual([t, want.sort()]);
       expect([t, r.print_moved ?? 0]).toEqual([t, want.filter(printed).length]);
     }
+  });
+  it("says in the pass's result which part moved, per record computed for it", async () => {
+    const { st, pass } = sweep();
+    await pass();
+    st.now = T0 + 32 * MIN; st.src!.writes["asset_grids"]! += 1; st.changed = { signals: "later" };
+    // The signals record carries neither its own time nor the picture tables: it alone is re-timed.
+    const r = await pass(), moved = r.order!.filter(k => printed(k) && !["data-index", "data-story:x", "signals"].includes(k));
+    const pics = moved.filter(k => RECORD_PRINTS[(k.split(":")[0] ?? k) as RecordKind]!.tables.includes("asset_grids"));
+    expect(pics.length).toBeGreaterThan(0); expect(pics.length).toBeLessThan(moved.length);
+    expect(r.print_moved).toBe(moved.length);
+    expect(st.unchanged.map(u => u[0])).toEqual(["signals"]);
+    expect(r.moved_by).toEqual({ "src:asset_grids": pics.length, "rec:signals": moved.length });
+    st.now = T0 + 48 * MIN;
+    expect((await pass()).moved_by).toBeUndefined();
   });
   it("computes at the hour for hour-grained kinds, at the New York day for the per-brand sets, and at the safety net", async () => {
     const { st, pass } = sweep();
