@@ -41,6 +41,9 @@ export type RefreshDeps = {
    *  `set`: the rows are one whole per-brand set (its check is one row). */
   write: (rows: (Row & { source: string })[], o?: { set?: string; print?: unknown }) => Promise<string[] | { written: string[]; retimed: string[]; checked?: string[] }>;
   card: (domain: string) => Promise<unknown>;
+  /** Roadmap 3 · a whole chunk's cards from one set of reads (same order; `undefined` = this brand goes through `card`). A caller
+   *  that gives only `card` gets every brand through it. */
+  cardChunk?: (domains: string[]) => Promise<(unknown | undefined)[]>;
   shared: (k: SharedKey) => Promise<unknown>;
   sites: () => Promise<Site[]>;
   similar: (sites: Site[]) => Promise<Row[]>;
@@ -54,6 +57,8 @@ export type RefreshDeps = {
 };
 const short = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 120);
 
+/** Brands to one card chunk (Roadmap 3: the chunk reader's requests do not grow with it; 12 is the most it takes). */
+export const CARD_CHUNK = 12;
 async function sharedBody(k: SharedKey): Promise<unknown> {
   switch (k) {
     case "site-index": return (await import("../read.server")).siteTraitIndex.compute();
@@ -98,7 +103,8 @@ const DEFAULT_DEPS: RefreshDeps = {
   inputsChanged: async () => (await import("./store.server")).changedAtOf(INPUT_RECORDS),
   unchanged: async (what, retime, source) => (await import("./store.server")).markUnchanged(what, retime, source),
   signalsChanged: async () => (await import("./store.server")).changedAt("signals"),
-  card: async d => (await import("../brand-read.server")).computeBrandCard(d),
+  card: async d => (await import("../brand-read.server")).computeBrandCardEach(d),
+  cardChunk: async ds => (await import("../brand-cards.server")).computeBrandCards(ds),
   shared: sharedBody,
   sites: async () => {
     const { supabaseAnon } = await import("../mcp/supabase");
@@ -200,11 +206,16 @@ export async function refreshRecords(o: RefreshOptions): Promise<RefreshResult> 
       return true;
     } catch (e) { out.errors.push(`${what}: ${short(e)}`); return false; }
   };
+  const chunkOf = o.deps?.card && !o.deps.cardChunk ? undefined : deps.cardChunk;
   const cards = async (domains: string[]) => {
-    for (let i = 0; i < domains.length; i += 4) {
-      const chunk = domains.slice(i, i + 4);
+    // The chunk reader takes CARD_CHUNK brands for the same requests; brands read one by one (a caller's own `card`) stay four to a chunk.
+    const size = chunkOf ? CARD_CHUNK : 4;
+    for (let i = 0; i < domains.length; i += size) {
+      const chunk = domains.slice(i, i + size);
       const ok = await attempt("card-chunk", async () => {
-        const bodies = await Promise.all(chunk.map(d => deps.card(d).catch(e => { out.errors.push(`card ${d}: ${short(e)}`); return undefined; })));
+        // The chunk reader first; a failed chunk read, or a brand it could not make, goes through the brand's own reads (`card`).
+        const got = chunkOf ? await chunkOf(chunk).catch(() => null) : null;
+        const bodies = await Promise.all(chunk.map((d, k) => got && got[k] !== undefined ? got[k] : deps.card(d).catch(e => { out.errors.push(`card ${d}: ${short(e)}`); return undefined; })));
         await write(chunk.flatMap((d, k) => (bodies[k] === undefined ? [] : [{ key: brandKey("brand-card", d), body: bodies[k] }])));
       });
       if (!ok && out.timed_out) return; // the rest wait for the next sweep (cardsDue puts them first)

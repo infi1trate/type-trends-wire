@@ -81,6 +81,18 @@ describe("the sweep's counts", () => {
     expect(m.requests).toBe(4 + 2 + 3 + 1);
     expect(m.by).toEqual({ library_sites: 7, library_snapshots: 3 });
   });
+  it("hands twelve brands at a time to the chunk reader; a brand it could not make and a chunk it failed go through the brand's own reads", async () => {
+    const m = newRequestMeter(), d = deps(), names = Array.from({ length: 14 }, (_, i) => `b${String(i).padStart(2, "0")}.com`), sites = names.map(domain => ({ domain, sector: "software", last_snapshot_at: null }));
+    const chunks: string[][] = [], own: string[] = [];
+    const r = await withMeter(m, () => refreshRecords({ job: "t", deadline: at + 600_000, now: () => at, meter: m, deps: { ...d, sites: async () => sites,
+      cardChunk: async ds => { chunks.push(ds); if (ds.length < 12) throw new Error("chunk read failed"); return ds.map(x => (x === "b03.com" ? undefined : x === "b05.com" ? null : { chunk: x })); },
+      card: async x => { own.push(x); if (x === "b13.com") throw new Error("no card"); return { own: x }; } } }));
+    expect(chunks.map(c => c.length)).toEqual([12, 2]);
+    expect(own.sort()).toEqual(["b03.com", "b12.com", "b13.com"]);
+    expect(r.errors).toEqual(["card b13.com: no card"]); // one brand loses only its own card
+    expect(names.filter(x => r.written.includes(`brand-card:${x}`))).toEqual(names.filter(x => x !== "b13.com")); // an inactive brand's null is written as before
+    expect(r.cards?.chunks).toBe(2);
+  });
   it("adds up every brand-card chunk of the pass, and gives a slow step a line saying where its requests went", async () => {
     const m = newRequestMeter(); let clock = at;
     const d = deps(), sites = ["a.com", "b.com", "c.com", "d.com", "e.com"].map(domain => ({ domain, sector: "software", last_snapshot_at: null }));

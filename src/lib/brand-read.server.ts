@@ -14,7 +14,7 @@ import { coverOf, iconsFor, type Cover, type Pic } from "./pictures";
 import { picsFor, picturesSafe } from "./pictures.server";
 
 const must = <T,>(r: { data: T; error: unknown }) => { if (r.error) throw r.error; return r.data; };
-const EVENT_COLS = "id,domain,type,before,after,detected_at,effective_at,source,page_type,viewport,sector,summary,snapshot_id,prev_snapshot_id";
+export const EVENT_COLS = "id,domain,type,before,after,detected_at,effective_at,source,page_type,viewport,sector,summary,snapshot_id,prev_snapshot_id";
 /** The brand's confirmed live changes, newest first (E2e: only the part that passes the integrity check; fails closed). */
 const eventsOf = async (domain: string) => {
   const db = supabaseAnon(), rows = (must(await db.from("library_event_feed").select(EVENT_COLS).eq("domain", domain).eq("source", "live").eq("viewport", "desktop").neq("type", "new_surface").order("detected_at", { ascending: false }).limit(80)) ?? []) as EventRow[];
@@ -24,19 +24,29 @@ const siteOf = async (domain: string) => must(await supabaseAnon().from("library
 
 export type BrandSector = { field: FieldFig | null; contrast: { has: ContrastItem[]; lacks: ContrastItem[] } | null };
 
-/** The identity card computed live from the brand's audit rows (the refresher writes this; a page falls back to it). */
-export async function computeBrandCard(domain: string): Promise<BrandCard | null> {
+export type CardParts = { audit: import("./agency/audit").AuditRows; events: EventRow[]; index: Awaited<ReturnType<typeof import("./read.server").siteTraitIndex>>; tiers: Awaited<ReturnType<typeof import("./signals.server").latestSignals>>["tiers"]; similar: SimilarResult; /** The brand's newest home desktop live captures (8 at most), newest first. */ recent: { hero: string | null; theme: string | null }[] };
+/** The card from its rows (pure over them): shared by the per-brand read below and the chunk reader (brand-cards.server.ts). */
+export async function cardFromParts(domain: string, p: CardParts): Promise<BrandCard> {
+  const own = p.index.find(s => s.domain === domain);
+  const card = cardOf(brandModel({ domain, audit: p.audit, events: p.events, peers: own ? [{ domain: own.domain, name: own.name, sector: own.sector, traits: own.traits }] : [], tiers: [...p.tiers.values()].map(t => [t.key, t.tier]), similar: p.similar }));
+  // N3 · the card's hero media and theme from the newest value two consecutive captures agree on: the change log's own measurement.
+  const [{ settledValue }, { settleCard }] = await Promise.all([import("./newsroom/datadesk"), import("./brand-page")]);
+  return settleCard(card, { hero: settledValue(p.recent.map(r => r.hero)), theme: settledValue(p.recent.map(r => r.theme)) });
+}
+/** The identity card from this one brand's own reads (about a dozen requests): the fallback when the chunk reader fails. */
+export async function computeBrandCardEach(domain: string): Promise<BrandCard | null> {
   const site = await siteOf(domain);
   if (!site?.active) return null;
   const [{ auditRows }, read, { latestSignals }] = await Promise.all([import("./agency/audit.server"), import("./read.server"), import("./signals.server")]);
   const [audit, events, index, { tiers }, similar] = await Promise.all([auditRows([domain], null), eventsOf(domain), read.siteTraitIndex(), latestSignals("all"), brandSimilar(domain)]);
-  const own = index.find(s => s.domain === domain);
-  const card = cardOf(brandModel({ domain, audit, events, peers: own ? [{ domain: own.domain, name: own.name, sector: own.sector, traits: own.traits }] : [], tiers: [...tiers.values()].map(t => [t.key, t.tier]), similar }));
-  // N3 · the card's hero media and theme from the newest value two consecutive captures agree on: the change log's own measurement.
-  const [{ settledValue }, { settleCard }] = await Promise.all([import("./newsroom/datadesk"), import("./brand-page")]);
   const { data: recent } = await supabaseAnon().from("library_snapshots").select("hero:signals->layout->>hero_media,theme:signals->color->>theme").eq("domain", domain).eq("page_type", "home").eq("viewport", "desktop").eq("source", "live").order("captured_at", { ascending: false }).limit(8);
-  const rows = (recent ?? []) as unknown as { hero: string | null; theme: string | null }[];
-  return settleCard(card, { hero: settledValue(rows.map(r => r.hero)), theme: settledValue(rows.map(r => r.theme)) });
+  return cardFromParts(domain, { audit, events, index, tiers, similar, recent: (recent ?? []) as unknown as { hero: string | null; theme: string | null }[] });
+}
+/** The identity card computed live from the brand's audit rows (the refresher writes this; a page falls back to it). Roadmap 3 · read
+ *  through the chunk reader with this one brand; when that fails, through the brand's own reads. */
+export async function computeBrandCard(domain: string): Promise<BrandCard | null> {
+  const got = await import("./brand-cards.server").then(m => m.computeBrandCards([domain])).catch(() => null);
+  return got && got[0] !== undefined ? got[0] : computeBrandCardEach(domain);
 }
 /** Similar brands for one domain, computed from the shared trait index and signal tiers. */
 export async function computeBrandSimilar(domain: string): Promise<SimilarResult> {

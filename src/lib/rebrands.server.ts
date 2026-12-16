@@ -14,7 +14,7 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 /** Roadmap 3 · what the story build has already read and hands down (the same rows these reads return): every library_sites row in
  *  domain order, and the reader's run with its ok rows (null rows: this reads them itself). Other callers pass nothing. */
 export type RebrandGiven = { sites?: Promise<{ domain: string; sector: string; name: string | null; active: boolean }[]>; run?: Promise<{ id: number; rows: ForecastIn[] | null }> };
-type LoadOptions = { /** Roadmap 3 · the story build: ask through the database functions (each falls back to its chunked read), pages one after another. */ fn?: boolean; /** Leave the wire match out (the build matches the window's rebrands itself). */ noWire?: boolean };
+type LoadOptions = { /** Roadmap 3 · the story build: ask through the database functions (each falls back to its chunked read), pages one after another. */ fn?: boolean; /** Leave the wire match out (the build matches the window's rebrands itself). */ noWire?: boolean; /** The sweep: the functions, with the pages of a paged read three side by side as before. */ wide?: boolean };
 const sideOf = (r: Record<string, unknown>, t: Record<string, unknown> | null | undefined): SideIn => {
   const ok = t && !t["blocked_reason"] && !t["low_confidence"] && (typeof t["confidence"] !== "number" || t["confidence"] >= 0.4);
   return { id: r["id"] as number, captured_at: str(r["captured_at"]), h1: str(r["h1"]), body: str(r["body"]), theme: str(r["theme"]), bg: str(r["bg"]), accent: str(r["accent"]), palette: Array.isArray(r["palette"]) ? (r["palette"] as unknown[]).map(x => (typeof x === "string" ? x : x && typeof x === "object" ? (x as { hex?: unknown }).hex : null)).filter((x): x is string => typeof x === "string") : [], hero_media: str(r["hero_media"]), archive_url: str(r["archive_url"]), promo: promoTexts(r),
@@ -62,11 +62,13 @@ async function googleByFn(db: Db, snaps: SideIn[]): Promise<Set<string>> {
 }
 async function load(db: Db, given: RebrandGiven = {}, o: LoadOptions = {}): Promise<{ rows: Rebrand[]; data_through: string | null; partial?: true }> {
   const runP: Promise<{ id: number; rows: ForecastIn[] | null }> = given.run ?? readerRunId(db).then(id => ({ id, rows: null }));
-  const pg = o.fn ? seq : all;
+  // `wide`: an archive change never has its check looked at (splitChecked passes it through), so only live changes are asked about;
+  // the brand list is one page after another (three side by side asked for two pages that are not there).
+  const pg = o.fn && !o.wide ? seq : all;
   const fontsAll = () => pg<{ family: string }>((f, t) => db.from("font_catalog").select("family").eq("source", "google").order("key").range(f, t) as never).then(fonts => new Set(fonts.map(f => f.family.toLowerCase())));
   const [rawEvents, sites, forecasts, wire, fontsEarly] = await Promise.all([
     pg<EventIn>((f, t) => db.from("library_events").select("id,domain,source,type,before,after,effective_at,detected_at,snapshot_id,prev_snapshot_id").in("type", [...MEASURED_EVENT_TYPES]).eq("page_type", "home").eq("viewport", "desktop").order("id").range(f, t) as never),
-    given.sites ?? pg<{ domain: string; sector: string; name: string | null; active: boolean }>((f, t) => db.from("library_sites").select("domain,sector,name,active").order("domain").range(f, t) as never),
+    given.sites ?? (o.wide ? seq : pg)<{ domain: string; sector: string; name: string | null; active: boolean }>((f, t) => db.from("library_sites").select("domain,sector,name,active").order("domain").range(f, t) as never),
     runP.then(run => run.rows ?? pg<ForecastIn>((f, t) => db.from("forecasts").select("dimension,value,scope,stage,status,current_share,momentum").eq("run_id", run.id).eq("status", "ok").order("dimension").order("value").order("scope").range(f, t) as never)),
     o.noWire ? [] as WireIn[] : pg<WireIn>((f, t) => db.from("wire_items").select("id,title,excerpt,url,source,source_kind,published_at").neq("source_kind", "alert").order("id").range(f, t) as never),
     o.fn ? null : fontsAll(),
@@ -75,7 +77,7 @@ async function load(db: Db, given: RebrandGiven = {}, o: LoadOptions = {}): Prom
   // I3b: rebrands only for brands tracked now.
   const active = new Set(sites.filter(s => s.active).map(s => s.domain)), mine = (rawEvents as (EventIn & { id: number })[]).filter(e => active.has(e.domain));
   const integrity = await import("./integrity.server");
-  const byFn = o.fn ? await integrity.checksNow(db, mine.map(e => e.id), null).then(async c => ({ ...(await import("./integrity")).splitChecked(mine, integrity.appliedChecks(c)), failed: false }), () => null) : null;
+  const byFn = o.fn ? await integrity.checksNow(db, (o.wide ? mine.filter(e => !e.source || e.source === "live") : mine).map(e => e.id), null).then(async c => ({ ...(await import("./integrity")).splitChecked(mine, integrity.appliedChecks(c)), failed: false }), () => null) : null;
   const checked = byFn ?? await integrity.checkedEvents(db, mine);
   const events = checked.tape;
   const ids = [...new Set(events.flatMap(e => [e.snapshot_id, e.prev_snapshot_id]).filter((x): x is number => x != null))];
@@ -108,7 +110,17 @@ export const rebrandRows = async (o: { meter?: import("./mcp/supabase").RequestM
   o.meter ? rows.peek() ?? (await import("./memo")).withRetry(() => load(supabaseAnon({ meter: o.meter! }), o.given)) : rows();
 /** Rebrands for public pages: the precomputed record (rewritten by the scheduled sweeper), else the live load. The story build keeps
  * reading `rebrandRows` live so a new rebrand is never held back by a record's age. */
-export const readerRebrands = stored("rebrands", () => load(supabaseAnon()), { ttl: CACHE_MS });
+export const readerRebrands = stored("rebrands", () => sweepLoad(), { ttl: CACHE_MS });
+/** Roadmap 3 · the record's compute asks as the story build does: the checks, sides and Google families through the database's
+ *  functions (each with its chunked read as the fallback) and the reader run's rows from the copy this server keeps (the same ok rows;
+ *  read here when that copy cannot be had). The whole wire and every measured change are still read, so the list, its wire matches and
+ *  `partial` are what the chunked load gives; when the new load fails altogether, the chunked load runs. */
+export async function sweepLoad(o: { plain?: boolean } = {}): Promise<{ rows: Rebrand[]; data_through: string | null; partial?: true }> {
+  const db = supabaseAnon();
+  if (o.plain) return load(db);
+  const run = readerRunId(db).then(async id => ({ id, rows: await import("./forecast-rows.server").then(m => m.forecastRunRows(id)).then(rows => rows.filter(r => r.status === "ok").map((r): ForecastIn => ({ dimension: r.dimension, value: r.value, scope: r.scope, stage: r.stage, status: r.status, current_share: r.current_share, momentum: r.momentum })), () => null) }));
+  return load(db, { run }, { fn: true, wide: true }).catch(() => load(db));
+}
 export type RebrandFilter = { sector?: string | undefined; source?: "live" | "archive" | undefined; year?: number | undefined; since?: string | undefined; limit?: number | undefined; offset?: number | undefined };
 export async function rebrands(f: RebrandFilter, maxLimit = 200) {
   const { rows, data_through } = await readerRebrands();
