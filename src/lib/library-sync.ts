@@ -1,7 +1,7 @@
 /** R2a-2 · the sync split. The library_sync RPC is unchanged: it only ever sees panel rows and former members (panel_since set).
  *  New domains and rows that never joined are stored inactive with onboarding = true, in server code, and never reach the RPC. */
 export type SyncSite = { domain: string; sector: string; name?: string | undefined; category?: string | undefined; subcategory?: string | undefined };
-export type StoredSite = { domain: string; sector: string; active: boolean | null; onboarding: boolean; panel_since: string | null };
+export type StoredSite = { domain: string; sector: string; active: boolean | null; onboarding: boolean; panel_since: string | null; /** 17 Dec · read so an unchanged name is not written again; a store that does not give it gets the old behaviour (always written). */ name?: string | null };
 export type OnboardingInsert = { domain: string; sector: string; name: string; active: false; onboarding: true; panel_since: null; category: string | null; subcategory: string | null };
 export type SyncStore = {
   /** Rows for these domains (callers pass at most SYNC_PAGE). */
@@ -35,7 +35,9 @@ export async function splitSync(store: SyncStore, sites: readonly SyncSite[], cl
   if (fresh.length) await store.insertOnboarding(fresh.map(s => { const c = classify(s); return { domain: s.domain, sector: s.sector, name: s.name ?? s.domain, active: false, onboarding: true, panel_since: null, category: c?.category ?? null, subcategory: c?.subcategory ?? null }; }));
   for (const s of waiting) {
     const r = known.get(s.domain)!;
-    if (r.onboarding && !r.active && r.sector === s.sector && s.name === undefined) continue;
+    // 17 Dec 2026 · a row that already says all of this is left alone. Until now a brand sent with a name was rewritten on every sync,
+    // changed or not (7,059 such updates in 50 hours: one per onboarding brand per crawl upload).
+    if (r.onboarding && !r.active && r.sector === s.sector && (s.name === undefined || !s.name || r.name === s.name)) continue;
     await store.updateOnboarding(s.domain, { sector: s.sector, ...(s.name ? { name: s.name } : {}), onboarding: true, active: false });
   }
   const listed = new Set(sites.map(s => s.domain)), dropped = (await store.onboardingDomains()).filter(d => !listed.has(d));

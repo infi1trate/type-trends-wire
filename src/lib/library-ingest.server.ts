@@ -73,7 +73,7 @@ async function fillCategories(db: { from: (t: "library_sites") => any }, sites: 
 function syncStore(): import("./library-sync").SyncStore {
   const fail = (m: string) => { throw new Error(m); };
   return {
-    async read(domains) { const { data, error } = await db.from("library_sites").select("domain,sector,active,onboarding,panel_since").in("domain", [...domains]).range(0, 999); if (error) fail("Library site read failed"); return data ?? []; },
+    async read(domains) { const { data, error } = await db.from("library_sites").select("domain,sector,active,onboarding,panel_since,name").in("domain", [...domains]).range(0, 999); if (error) fail("Library site read failed"); return data ?? []; },
     async onboardingDomains() {
       const out: string[] = [];
       for (let from = 0; ; from += 1000) { const { data, error } = await db.from("library_sites").select("domain").eq("onboarding", true).order("domain").range(from, from + 999); if (error) fail("Onboarding read failed"); out.push(...(data ?? []).map(r => r.domain)); if ((data ?? []).length < 1000) return out; }

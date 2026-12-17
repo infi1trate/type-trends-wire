@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { afterRemoval, copiesFor, inputPredates, type RemovalDeps } from "./removal.server";
 
-function fake(o: { slow?: string; fail?: string } = {}) {
+function fake(o: { slow?: string; fail?: string; /** a clock the test owns: the slow compute moves it far past any deadline, so what follows never depends on a real timer's rounding */ clock?: { t: number } } = {}) {
   const log: string[] = [], written = new Map<string, unknown>();
   const deps: RemovalDeps = {
     forget: () => { log.push("forget"); },
-    compute: async key => { log.push(`compute ${key}`); if (key === o.fail) throw new Error("boom"); if (key === o.slow) return new Promise(() => {}); return { key, fresh: true }; },
+    compute: async key => { log.push(`compute ${key}`); if (key === o.fail) throw new Error("boom"); if (key === o.slow) { if (o.clock) o.clock.t += 60_000; return new Promise(() => {}); } return { key, fresh: true }; },
     write: async rows => { for (const r of rows) { written.set(r.key, r.body); log.push(`write ${r.key}`); } return rows.map(r => r.key); },
   };
   return { deps, log, written };
@@ -38,8 +38,10 @@ describe("a museum work removed on request (art_remove)", () => {
     expect(f.log.at(-1)).toBe("forget");
   });
   it("past the time it is given, the rest of the study copies are hidden, not left showing the work", async () => {
-    const f = fake({ slow: "data-story:nearest-in-the-museum" });
-    const r = await afterRemoval("art", f.deps, Date.now() + 50);
+    // 17 Dec 2026 · on the test's own clock. With the real one, a 50 ms timer that fired a hair early left 1 ms on the deadline and the
+    // next copy was rebuilt instead of hidden: the test failed about one full run in five under load.
+    const clock = { t: 5_000 }, f = fake({ slow: "data-story:nearest-in-the-museum", clock });
+    const r = await afterRemoval("art", { ...f.deps, now: () => clock.t }, clock.t + 30);
     expect(r.held).toEqual(["data-story:nearest-in-the-museum", "data-story:colours-the-museum-does-not-hold"]);
     expect(r.failed).toEqual(["data-index"]); // names no work; the sweep rewrites it
   });

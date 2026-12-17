@@ -36,7 +36,11 @@ export async function carouselSnapshots(db: Db, ids: (number | null | undefined)
     // Inheriting can only make a capture a carousel where the page has a flagged-true capture, so only those brands are read in full.
     const asked = new Set(missing.map(r => r.domain)), from = missing.map(r => r.captured_at).sort()[0]!, flagged = new Set<string>();
     for (let off = 0; ; off += 1000) {
-      const { data, error } = await db.from("library_snapshot_fields").select("domain").eq("source", "live").gt("captured_at", from).eq("hero_carousel", true).order("id").range(off, off + 999);
+      // 17 Dec 2026 · ordered by time first, on purpose. Ordered by id alone, the database's reusable plan walked the primary key and
+      // tested the flag on every capture ever stored, opening each one's whole reading to do it: 988 ms a page on average (703 pages
+      // in 16 hours, the slowest statement per call in the database). The carousel index is (flag, source, captured_at), so this
+      // order reads only flagged captures, already in order (5 ms for the same page). `id` stays as the tie-break for paging.
+      const { data, error } = await db.from("library_snapshot_fields").select("domain").eq("source", "live").gt("captured_at", from).eq("hero_carousel", true).order("captured_at").order("id").range(off, off + 999);
       if (error) throw error;
       for (const r of (data ?? []) as { domain: string }[]) if (asked.has(r.domain)) flagged.add(r.domain);
       if (!data || data.length < 1000) break;

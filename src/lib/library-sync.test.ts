@@ -4,18 +4,18 @@ import { splitSync, type StoredSite, type SyncSite, type SyncStore } from "./lib
 type Row = StoredSite & { name: string };
 function memory(rows: Row[]) {
   const db = new Map(rows.map(r => [r.domain, { ...r }]));
-  const rpcCalls: string[][] = [];
+  const rpcCalls: string[][] = [], updates: string[] = [];
   const store: SyncStore = {
     async read(ds) { expect(ds.length).toBeLessThanOrEqual(200); return ds.flatMap(d => (db.has(d) ? [db.get(d)!] : [])); },
     async onboardingDomains() { return [...db.values()].filter(r => r.onboarding).map(r => r.domain); },
     async activeDomains() { return [...db.values()].filter(r => r.active).map(r => r.domain); },
     async insertOnboarding(rs) { for (const r of rs) db.set(r.domain, { ...r }); },
-    async updateOnboarding(d, p) { Object.assign(db.get(d)!, p); },
+    async updateOnboarding(d, p) { updates.push(d); Object.assign(db.get(d)!, p); },
     async clearOnboarding(ds) { for (const d of ds) db.get(d)!.onboarding = false; },
     // The real RPC: listed rows active, every other active row inactive.
     async rpcSync(sites) { rpcCalls.push(sites.map(s => s.domain)); const l = new Set(sites.map(s => s.domain)); for (const r of db.values()) if (r.active && !l.has(r.domain)) r.active = false; for (const s of sites) Object.assign(db.get(s.domain)!, { active: true, sector: s.sector }); },
   };
-  return { db, store, rpcCalls };
+  return { db, store, rpcCalls, updates };
 }
 const panelRow = (i: number): Row => ({ domain: `p${i}.com`, sector: "ai", name: `P${i}`, active: true, onboarding: false, panel_since: "2025-01-01T00:00:00Z" });
 const panel = Array.from({ length: 300 }, (_, i) => panelRow(i));
@@ -36,6 +36,17 @@ describe("R2a-2 sync split", () => {
     const before = JSON.stringify([...m.db.values()]);
     expect(await splitSync(m.store, payload, none)).toMatchObject({ ok: true, onboarding_new: 0, onboarding_kept: 100, onboarding_cleared: 0 });
     expect(JSON.stringify([...m.db.values()])).toBe(before);
+  });
+  it("a waiting brand sent with the name it already has is not written again; a new name or sector is", async () => {
+    const m = memory(panel);
+    await splitSync(m.store, payload, none);
+    await splitSync(m.store, payload, none);
+    expect(m.updates).toEqual([]); // 100 named onboarding brands, nothing to say
+    const renamed = payload.map(s => (s.domain === "n7.com" ? { ...s, name: "Seven" } : s.domain === "n8.com" ? { ...s, sector: "ai" } : s));
+    await splitSync(m.store, renamed, none);
+    expect(m.updates).toEqual(["n7.com", "n8.com"]);
+    expect(m.db.get("n7.com")).toMatchObject({ name: "Seven", onboarding: true, active: false });
+    expect(m.db.get("n8.com")).toMatchObject({ sector: "ai", name: "N8" });
   });
   it("dropping a new domain clears its onboarding flag and it stays inactive", async () => {
     const m = memory(panel);

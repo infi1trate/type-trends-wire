@@ -51,9 +51,44 @@ async function loadLibrarySnapshots(domain?: string, sector?: string) {
   }
   return rows;
 }
+type Stamp = { id: number; domain: string; source: string; captured_at: string };
+/** The id of each brand's latest live capture, from capture stamps in the read's order (newest first, larger id first on a tie). The
+ *  ids come out in the order the sector summary has always walked its brands: by each brand's oldest live capture. Pure. */
+export function latestLiveIds(stamps: Stamp[]): number[] {
+  return [...new Map([...stamps].filter(s => s.source === "live").reverse().map(s => [s.domain, s.id])).values()];
+}
+const SECTOR_COLS = "id,domain,page_type,viewport,source,captured_at,url,signals", SECTOR_IDS_A_READ = 40;
+type SectorDb = { from: (t: "library_snapshots") => any };
+/** 17 Dec 2026 · each brand's latest live homepage capture, in full, for a list of brands. The sector summary used to read EVERY
+ *  homepage capture of the sector with its whole reading (`librarySnapshots(undefined, sector)`: 23–45 MB of JSON a sector, 261 MB for
+ *  the ten, 2,547 such reads in 16 hours and the most database time of any statement) and then kept one capture a brand. This reads
+ *  the stamps first (no readings), picks the same captures by the same rule, and reads only those in full: about 1–2 MB a sector. */
+export async function sectorLatestFrom(db: SectorDb, domains: string[]) {
+  if (!domains.length) return [];
+  const stamps: Stamp[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("library_snapshots").select("id,domain,source,captured_at").in("domain", domains).eq("page_type", "home").eq("viewport", "desktop").eq("source", "live")
+      .order("captured_at", { ascending: false }).order("id", { ascending: false }).range(from, from + 999);
+    if (error) throw error;
+    stamps.push(...((data ?? []) as Stamp[]));
+    if (!data || data.length < 1000) break;
+  }
+  const ids = latestLiveIds(stamps), chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += SECTOR_IDS_A_READ) chunks.push(ids.slice(i, i + SECTOR_IDS_A_READ));
+  const full = new Map<number, Awaited<ReturnType<typeof loadLibrarySnapshots>>[number]>();
+  for (const { data, error } of await Promise.all(chunks.map(c => db.from("library_snapshots").select(SECTOR_COLS).in("id", c)))) {
+    if (error) throw error;
+    for (const r of data ?? []) full.set(r.id, r);
+  }
+  // A capture deleted between the two reads (a removal request) is simply not in the summary.
+  return ids.map(id => full.get(id)).filter((r): r is NonNullable<typeof r> => !!r);
+}
+const sectorLatestByCrawl = memoBy(3_600_000, async (k: { sector: string; stamp: string }) =>
+  sectorLatestFrom(supabaseAnon() as unknown as SectorDb, (await libraryRows()).filter(r => r.sector === k.sector).map(r => r.domain).filter((v): v is string => !!v)), { max: 40 });
+/** A sector's brands, each at its latest live homepage capture; cached per instance until the next crawl. */
+export const sectorLatest = async (sector: string) => sectorLatestByCrawl({ sector, stamp: await crawlStamp().catch(() => `minute:${Math.floor(Date.now() / 60_000)}`) });
 export async function librarySector(sector: string) {
-  const [stats, snapshots] = await Promise.all([librarySectors(), librarySnapshots(undefined, sector)]);
-  const latest = [...new Map([...snapshots].filter(s=>s.source==="live").reverse().map(s => [s.domain, s])).values()];
+  const [stats, latest] = await Promise.all([librarySectors(), sectorLatest(sector)]);
   const fonts = (role: "h1_family" | "body_family") => {
     const counts = new Map<string, number>();
     for (const s of latest) { const family = fingerprint(s.signals)[role]; if (family) counts.set(family, (counts.get(family) ?? 0) + 1); }
