@@ -23,14 +23,14 @@ export async function readRunSlots(admin: unknown, slots: string[]): Promise<Map
   } catch { return new Map(); }
 }
 /** Roadmap 3 part 2 · the studies' stored inputs (`study:` keys), one request; an unreadable answer reads as none stored. The story
- *  build's own read leaves them out (they are the sweep's, and about 1 MB together). */
+ *  build's own read leaves them out (they are the sweep's, a few MB together: a large one is kept in pieces, build-inputs.ts). */
 export async function readStudyInputs(admin: unknown): Promise<Map<string, StoredInput>> {
   try {
-    const r = await (admin as Db).from("story_build_inputs").select("key,print,value").like("key", "study:%").limit(20);
+    const r = await (admin as Db).from("story_build_inputs").select("key,print,value").like("key", "study:%").limit(120);
     return new Map(r.error ? [] : ((r.data ?? []) as { key: string; print: unknown; value: unknown }[]).map(x => [x.key, { print: x.print, value: x.value }]));
   } catch { return new Map(); }
 }
-export async function saveBuildInput(admin: unknown, key: StoredKey | `run:${number}`, print: InputPrint | Record<string, unknown>, value: unknown): Promise<boolean> {
+export async function saveBuildInput(admin: unknown, key: StoredKey | `${StoredKey}:${number}` | `run:${number}`, print: InputPrint | Record<string, unknown>, value: unknown): Promise<boolean> {
   try {
     const { error } = await (admin as Db).from("story_build_inputs").upsert({ key, print, value, at: new Date().toISOString() }, { onConflict: "key" });
     if (error) console.error("story_build_inputs save failed", key, (error as { code?: string }).code ?? "error");

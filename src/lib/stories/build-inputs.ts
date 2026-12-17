@@ -40,6 +40,37 @@ export function inputPrint(key: StoredKey, sources: Sources | null, extra: Recor
 export type StoredInput = { print: unknown; value: unknown };
 /** The stored value, only when it was computed against exactly this print. */
 export const reusable = (hit: StoredInput | undefined, print: InputPrint | null): hit is StoredInput => !!hit && print != null && hit.value != null && stableJson(hit.print) === stableJson(print);
+// Roadmap 3 turn 4 · a stored input too large for one row is kept in pieces: its JSON text cut into strings, one row each under
+// `<key>:<n>` with the same print, and a small head row under `<key>` naming how many. It is read back only when the head and every
+// piece it names carry today's print; rows left over from a larger value are never read, because the head's count decides.
+/** The most pieces one input is cut into (a larger value is not stored). */
+export const PIECES_MAX = 24;
+export const pieceKey = <K extends string>(key: K, n: number) => `${key}:${n}` as `${K}:${number}`;
+const utf8 = (v: unknown) => new TextEncoder().encode(JSON.stringify(v ?? null)).length;
+/** The value's JSON text in strings that are each at most `maxBytes` as stored; null when that takes more than PIECES_MAX. */
+export function inPieces(value: unknown, maxBytes: number): string[] | null {
+  const text = JSON.stringify(value ?? null);
+  for (let step = Math.max(1, Math.floor(maxBytes / 2)); step >= 1; step = Math.floor(step / 2)) {
+    if (Math.ceil(text.length / step) > PIECES_MAX) return null;
+    const parts: string[] = [];
+    for (let k = 0; k < text.length; k += step) parts.push(text.slice(k, k + step));
+    if (parts.every(p => utf8(p) <= maxBytes)) return parts;
+  }
+  return null;
+}
+export const piecesHead = (n: number) => ({ $pieces: n });
+/** The stored value of `key` against this print: the row's own value, or the value put together from its pieces. Undefined when the
+ *  head or any piece is missing, carries another print, is not text, or the text does not parse. */
+export function storedWhole(key: string, rows: ReadonlyMap<string, StoredInput>, print: InputPrint | null): unknown {
+  const head = rows.get(key);
+  if (!reusable(head, print)) return undefined;
+  const n = (head.value as { $pieces?: unknown } | null)?.$pieces;
+  if (n === undefined) return head.value;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > PIECES_MAX) return undefined;
+  let text = "";
+  for (let k = 0; k < n; k++) { const p = rows.get(pieceKey(key, k)); if (!reusable(p, print) || typeof p.value !== "string") return undefined; text += p.value; }
+  try { return JSON.parse(text) as unknown; } catch { return undefined; }
+}
 /** Stored steadiness in the order the build asks for it now; null when any asked pair is missing or malformed (compute again). */
 export function steadyInOrder<S extends { field: string; scope: string }>(value: unknown, needs: readonly { field: string; scope: string }[]): S[] | null {
   if (!Array.isArray(value)) return null;

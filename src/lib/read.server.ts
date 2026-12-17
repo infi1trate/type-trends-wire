@@ -43,8 +43,30 @@ export const siteTraitIndex = stored("site-index", async (): Promise<PatternSite
   return sites.filter(s => s.active).map(s => { const r = h.get(s.domain); return { domain: s.domain, name: s.name, sector: s.sector, captured: r?.captured_at ?? s.last_snapshot_at, traits: r ? [...new Set(forecastSiteTraits({ ...r, sector: s.sector }))] : [] }; });
 }, { ttl: 10 * 60_000 });
 const CROP_COLS = "domain,section,viewport,captured_at,first_seen_at,last_seen_at,path,width,height,bytes,hash";
-/** Every visible section crop (opted-out sites are hidden by policy). Zero rows until the crawler sends crops. */
-export const allCrops = memo(10 * 60_000, async () => activeRowsOnly(await pages<CropRow>((f, t) => supabaseAnon().from("site_crops").select(CROP_COLS).order("id").range(f, t) as never)));
+/** Rows per crop page, and pages out at once (the host sends six requests at a time). */
+export const CROP_PAGE = 1000, CROP_PAGES_AT_ONCE = 6;
+/** Roadmap 3 turn 4 · every crop row in id order: the first page also asks for the count, so the other pages are known and go side by
+ *  side (until 17 Dec 2026: 500 rows a page, 13 pages one after another, about 1.2 to 3.3 s). Throws on a failed page. If the count is
+ *  missing, or rows arrived while reading (a full last page), the rest is read page after page as before. */
+export async function cropRows(db: ReturnType<typeof supabaseAnon>, o: { desktop?: boolean } = {}): Promise<CropRow[]> {
+  const page = async (from: number, count: boolean) => {
+    const sel = count ? db.from("site_crops").select(CROP_COLS, { count: "exact" }) : db.from("site_crops").select(CROP_COLS);
+    const { data, error, count: total } = await (o.desktop ? sel.eq("viewport", "desktop") : sel).order("id").range(from, from + CROP_PAGE - 1);
+    if (error) throw error;
+    return { rows: (data ?? []) as unknown as CropRow[], total: typeof total === "number" ? total : null };
+  };
+  const first = await page(0, true), out = [...first.rows];
+  if (first.rows.length < CROP_PAGE) return out;
+  const { bounded } = await import("./stories/load-plan"), { knownPages } = await import("./integrity.server");
+  const rest = first.total == null ? [] : await bounded(knownPages(first.total).slice(1), CROP_PAGES_AT_ONCE, f => page(f, false));
+  for (const r of rest) out.push(...r.rows);
+  const last = rest.length ? rest.at(-1)!.rows.length : first.rows.length;
+  if (last === CROP_PAGE && out.length === (rest.length + 1) * CROP_PAGE) for (let from = out.length; from < 200_000; from += CROP_PAGE) { const r = await page(from, false); out.push(...r.rows); if (r.rows.length < CROP_PAGE) break; }
+  return out;
+}
+/** Every visible section crop (opted-out sites are hidden by policy). Zero rows until the crawler sends crops. One read per server for
+ *  ten minutes: the collections, the gallery, the studies' input and the editions all take these rows. */
+export const allCrops = memo(10 * 60_000, async () => activeRowsOnly(await cropRows(supabaseAnon())));
 /** Crops of a few domains (brand and story pages), read fresh rather than from the all-crops memo. */
 export async function cropsFor(domains: string[]): Promise<CropRow[]> {
   if (!domains.length) return [];

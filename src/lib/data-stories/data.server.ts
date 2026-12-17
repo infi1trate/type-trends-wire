@@ -2,7 +2,7 @@
 // go through the story engine's truth rules (truth.ts: carousel, studio, integrity) before any study counts them.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { countedPart, supabaseAnon } from "../mcp/supabase";
-import { inputPrint, reusable, type StoredInput, type StoredKey } from "../stories/build-inputs";
+import { inPieces, inputPrint, pieceKey, piecesHead, storedWhole, type StoredInput, type StoredKey } from "../stories/build-inputs";
 import type { RecordSources } from "../records/prints";
 import type { CaptureRaw } from "./templates/frames";
 import type { DataInput, EventRow, HistRow, SiteInfo, SnapMeta } from "./series";
@@ -37,11 +37,12 @@ async function snapMeta(db: Db, ids: number[]): Promise<SnapMeta[]> {
 // chunked check readers stay as the fallback when a function fails), and, inside the stored-pages sweep only, keeps three of its parts
 // in the service-role `story_build_inputs` with a print of their sources (stories/build-inputs.ts: no print, no row, another print or a
 // malformed value all mean read as before). A reader's page never opens the store: it is carried by the sweep's own call.
-export type StudyStore = { /** The pass's one sources read (records/prints.ts); null when it failed. */ sources: () => Promise<RecordSources | null>; read: () => Promise<Map<string, StoredInput>>; save: (key: StoredKey, print: unknown, value: unknown) => Promise<boolean> };
+export type StudyStore = { /** The pass's one sources read (records/prints.ts); null when it failed. */ sources: () => Promise<RecordSources | null>; read: () => Promise<Map<string, StoredInput>>; save: (key: StoredKey | `${StoredKey}:${number}`, print: unknown, value: unknown) => Promise<boolean> };
 const storeScope = new AsyncLocalStorage<StudyStore>();
 /** Run `f` (the sweep) with the studies' stored inputs readable and writable by the load it starts. */
 export const withStudyStore = <T>(st: StudyStore, f: () => T): T => storeScope.run(st, f);
-/** A value larger than this as JSON is not stored (the load then reads it each time). */
+/** A value larger than this as JSON is stored in pieces, each a row under this size (stories/build-inputs.ts `inPieces`); one that would
+ *  take more than PIECES_MAX rows is not stored (`<key>:too_large`: the load then reads it each time). */
 export const STORED_MAX_BYTES = 1_000_000;
 type Stamp = { domain: string; captured_at: string; source: string };
 export type StampGroup = [domain: string, source: string, ids: number[], ats: string[]];
@@ -111,7 +112,7 @@ let lastLoad: InputLoad | undefined;
 export const dataInputLoad = (): InputLoad | undefined => lastLoad;
 /** `plain`: the readers as they were before part 2 (paged stamps, chunked snaps and checks), for comparisons. `store`: the stored
  *  inputs (the sweep's); none for a reader's page. */
-export type LoadOptions = { plain?: boolean; store?: StudyStore | undefined; db?: Db };
+export type LoadOptions = { plain?: boolean; store?: StudyStore | undefined; db?: Db; /** The most one stored row holds (tests). */ maxBytes?: number };
 export async function loadDataInput(o: LoadOptions = {}): Promise<DataInput> {
   const db = o.db ?? supabaseAnon(), ms: Record<string, number> = {}, t0 = Date.now(), fn = !o.plain;
   // The stored inputs and the print of their sources: two small-count requests, asked once, only inside the sweep.
@@ -121,10 +122,19 @@ export async function loadDataInput(o: LoadOptions = {}): Promise<DataInput> {
   /** The stored value of `key` when its print is today's and `decode` accepts it; else `read`, saved afterwards when small enough. */
   const keptOr = async <T, K>(key: StoredKey, decode: (v: unknown) => T | null, read: () => Promise<T>, encode: (v: T) => K): Promise<T> => {
     if (!st) return read();
-    const [src, rows] = await kept, print = key === "study:truth" && !src?.sites ? null : await printOf(key), hit = rows.get(key);
-    if (reusable(hit, print)) { const v = decode(hit.value); if (v) { used[key] = 1; return v; } }
+    const [src, rows] = await kept, print = key === "study:truth" && !src?.sites ? null : await printOf(key), hit = storedWhole(key, rows, print);
+    if (hit != null) { const v = decode(hit); if (v) { used[key] = 1; return v; } }
     const v = await read();
-    if (print) { const value = encode(v); if (value == null) { /* read by the fallback: nothing to keep */ } else if (bytesOf(value) <= STORED_MAX_BYTES) saves.push(st.save(key, print, value).catch(() => false)); else used[`${key}:too_large`] = 1; }
+    if (print) {
+      const value = encode(v), max = o.maxBytes ?? STORED_MAX_BYTES;
+      if (value == null) { /* read by the fallback: nothing to keep */ } else if (bytesOf(value) <= max) saves.push(st.save(key, print, value).catch(() => false));
+      else {
+        // Too large for one row: the pieces first, then the head that names them (a head is written only over a whole set).
+        const parts = inPieces(value, max);
+        if (!parts) used[`${key}:too_large`] = 1;
+        else saves.push(Promise.all(parts.map((p, n) => st.save(pieceKey(key, n), print, p))).then(ok => (ok.every(Boolean) ? st.save(key, print, piecesHead(parts.length)) : false)).catch(() => false));
+      }
+    }
     return v;
   };
   // Each part runs under its own count (mcp/supabase.ts `countedPart`: nothing is counted unless the caller opened a meter's scope).

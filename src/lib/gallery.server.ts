@@ -36,8 +36,9 @@ async function drawableIds(db: Db, ids: number[]): Promise<Set<number>> {
   }
   return out;
 }
-/** Every stored home/desktop capture that can be redrawn (id, brand, time, source): only "changed" views need these. */
-async function drawableStamps(db: Db): Promise<Stamp[]> {
+/** Every stored home/desktop capture that can be redrawn, page after page: the reader until 17 Dec 2026 and the fallback since. The
+ *  database opens each capture's `signals` to test the skeleton (about 0.4 s a page, 19 to 31 pages in a row). */
+async function drawableStampsPaged(db: Db): Promise<Stamp[]> {
   const out: Stamp[] = [];
   for (let from = 0; from < 20000; from += STAMP_PAGE) {
     const { data, error } = await db.from("library_snapshots").select("id,domain,captured_at,source").eq("page_type", "home").eq("viewport", "desktop").not(SKELETON, "is", null).order("id").range(from, from + STAMP_PAGE - 1);
@@ -45,6 +46,35 @@ async function drawableStamps(db: Db): Promise<Stamp[]> {
     out.push(...(data ?? []).map(r => ({ id: r.id, domain: r.domain, at: r.captured_at, source: src(r.source) })));
     if (!data || data.length < STAMP_PAGE) break;
   }
+  return out;
+}
+/** Brand-and-source groups per `gallery_drawable_stamps` call. */
+export const DRAWABLE_GROUPS = 1000;
+/** Roadmap 3 turn 4 · the same captures from `gallery_drawable_stamps`: one row per brand and source with its ids and times, read
+ *  from a partial index, so no capture's `signals` is opened. Keyset pages of DRAWABLE_GROUPS: the requests grow with brands (one per
+ *  1,000 brand-and-source groups), not with captures. Throws on a failed call or a malformed group (the caller falls back). */
+async function drawableStampsFn(db: Db): Promise<Stamp[]> {
+  const fn = db as unknown as { rpc: (name: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> };
+  const out: Stamp[] = [];
+  for (let d = "", s = "", n = 0; n < 200; n++) {
+    const { data, error } = await fn.rpc("gallery_drawable_stamps", { p_domain: d, p_source: s, p_limit: DRAWABLE_GROUPS });
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error("drawable stamps malformed");
+    const groups = data as { domain?: unknown; source?: unknown; ids?: unknown; ats?: unknown }[];
+    for (const g of groups) {
+      if (!g || typeof g.domain !== "string" || typeof g.source !== "string" || !Array.isArray(g.ids) || !Array.isArray(g.ats) || g.ids.length !== g.ats.length) throw new Error("drawable stamps malformed");
+      for (let k = 0; k < g.ids.length; k++) { const id: unknown = g.ids[k], at: unknown = g.ats[k]; if (typeof id !== "number" || typeof at !== "string") throw new Error("drawable stamps malformed"); out.push({ id, domain: g.domain, at, source: src(g.source) }); }
+    }
+    const last = groups.at(-1);
+    if (groups.length < DRAWABLE_GROUPS || !last) break;
+    d = last.domain as string; s = last.source as string;
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+/** Every stored home/desktop capture that can be redrawn (id, brand, time, source), in id order: only "changed" views need these.
+ *  `plain`: the paged reader only, for comparisons. */
+export async function drawableStamps(db: Db, o: { plain?: boolean } = {}): Promise<Stamp[]> {
+  const out = o.plain ? await drawableStampsPaged(db) : await drawableStampsFn(db).catch(() => drawableStampsPaged(db));
   return (await import("./active-sites.server")).activeRowsOnly(out); // brands in the library only
 }
 /** The two drawable captures either side of a change: the change's own snapshot (or the first capture at/after it) and the one before. */

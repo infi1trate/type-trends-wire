@@ -157,4 +157,59 @@ describe("the studies' shared input", () => {
     await m.withStudyStore(st, () => m.loadDataInput({ db, store: st }));
     expect(opened).toBe(1);
   });
+  // Roadmap 3 turn 4 · a part too large for one row is stored in pieces and read back only as a whole set with today's print.
+  it("stores a part larger than one row in pieces, and loads it again without asking the database for it", async () => {
+    const old = await load({ plain: true }), s = store(), maxBytes = 20_000;
+    const first = await load({ store: s.st, maxBytes });
+    expect(first.v).toEqual(old.v);
+    const pieces = s.saved.filter(k => /^study:snaps:\d+$/.test(k));
+    expect(pieces.length).toBeGreaterThan(2);
+    expect(s.saved.at(-1) === "study:snaps" || s.saved.indexOf("study:snaps") > s.saved.indexOf(pieces.at(-1)!)).toBe(true); // the head after its pieces
+    expect(s.kept.get("study:snaps")!.value).toEqual({ $pieces: pieces.length });
+    const again = await load({ store: s.st, maxBytes });
+    expect(again.v).toEqual(old.v);
+    expect(again.req["rpc:study_snaps"]).toBeUndefined(); // the finish row's input.reqs.snaps: 0
+    expect(again.req).toEqual({ library_sites: 1, history: 1 });
+    const reads = async () => (await load({ store: s.st, maxBytes })).req["rpc:study_snaps"] ?? 0;
+    const good = new Map(s.kept), back = () => { s.kept.clear(); for (const [k, v] of good) s.kept.set(k, v); };
+    // One piece missing; one piece with another print; a head naming more pieces than there are: read again, same answer.
+    s.kept.delete("study:snaps:1"); expect(await reads()).toBe(2); back();
+    s.kept.set("study:snaps:1", { print: { v: 1, src: { library_snapshots: [7, 99] } }, value: good.get("study:snaps:1")!.value }); expect(await reads()).toBe(2); back();
+    s.kept.set("study:snaps", { print: good.get("study:snaps")!.print, value: { $pieces: pieces.length + 1 } }); expect(await reads()).toBe(2); back();
+    expect(await reads()).toBe(0);
+    // The part shrank to one row: the head is the value itself, and the old pieces left behind are not read as current.
+    s.saved.length = 0;
+    const moved = { ...s.st, sources: async () => ({ ...sources, writes: { ...sources.writes, library_snapshots: 9 } }) };
+    expect((await load({ store: moved })).v).toEqual(old.v);
+    expect(s.saved).toContain("study:snaps");
+    expect(s.saved.some(k => /^study:snaps:\d+$/.test(k))).toBe(false);
+    expect(s.kept.has("study:snaps:0")).toBe(true); // left over, with the earlier print
+    const after = await load({ store: moved });
+    expect(after.v).toEqual(old.v);
+    expect(after.req["rpc:study_snaps"]).toBeUndefined();
+  });
+  it("cuts a 2.5 MB value into rows under the limit and puts it together only from a whole set with one print", async () => {
+    const { inPieces, pieceKey, piecesHead, storedWhole, inputPrint, PIECES_MAX } = await import("../stories/build-inputs");
+    const { snapsKept, snapsStored, STORED_MAX_BYTES } = await import("./data.server");
+    const ids = Array.from({ length: 22_000 }, (_, k) => k + 1);
+    const value = snapsKept(ids, ids.map(id => ({ id, skeleton: id % 3 > 0, palette: Array.from({ length: 6 }, (_, c) => ({ hex: `#${(id * 7 + c).toString(16).padStart(6, "0")}`, share: 0.123456 + c / 100 })) })));
+    const bytes = new TextEncoder().encode(JSON.stringify(value)).length;
+    expect(bytes).toBeGreaterThan(2_500_000);
+    const parts = inPieces(value, STORED_MAX_BYTES)!;
+    expect(parts.length).toBeGreaterThan(2);
+    for (const p of parts) expect(new TextEncoder().encode(JSON.stringify(p)).length).toBeLessThanOrEqual(STORED_MAX_BYTES);
+    const print = inputPrint("study:snaps", sources)!, other = inputPrint("study:snaps", { ...sources, writes: { ...sources.writes, library_snapshots: 9 } })!;
+    const rows = new Map<string, StoredInput>([["study:snaps", { print, value: piecesHead(parts.length) }], ...parts.map((p, n) => [pieceKey("study:snaps", n), { print, value: p }] as [string, StoredInput])]);
+    expect(snapsStored(storedWhole("study:snaps", rows, print), ids)).toHaveLength(22_000);
+    expect(storedWhole("study:snaps", rows, print)).toEqual(value);
+    expect(storedWhole("study:snaps", rows, other)).toBeUndefined();
+    const missing = new Map(rows); missing.delete(pieceKey("study:snaps", 1));
+    expect(storedWhole("study:snaps", missing, print)).toBeUndefined();
+    const mixed = new Map(rows); mixed.set(pieceKey("study:snaps", 0), { print: other, value: parts[0] });
+    expect(storedWhole("study:snaps", mixed, print)).toBeUndefined();
+    const extra = new Map(rows); extra.set(pieceKey("study:snaps", parts.length), { print, value: "]]]" }); // a row left by a larger value
+    expect(storedWhole("study:snaps", extra, print)).toEqual(value);
+    expect(inPieces("x".repeat(1000), 20)).toBeNull(); // more than PIECES_MAX rows: not stored
+    expect(PIECES_MAX).toBe(24);
+  });
 });
