@@ -799,6 +799,13 @@
       "when": 1797348290410,
       "tag": "0113_read_record_prints",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797522760339,
+      "tag": "0114_gallery_drawable_stamps",
+      "breakpoints": true
     }
   ]
 }

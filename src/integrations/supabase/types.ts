@@ -6931,6 +6931,15 @@ export type Database = {
         Args: { p_add: boolean; p_rows: Json }
         Returns: number
       }
+      gallery_drawable_stamps: {
+        Args: { p_domain?: string; p_limit?: number; p_source?: string }
+        Returns: {
+          ats: string[]
+          domain: string
+          ids: number[]
+          source: string
+        }[]
+      }
       health_facts: { Args: Record<PropertyKey, never>; Returns: Json }
       library_ai_claim: { Args: { p_token: string }; Returns: Json }
       library_ai_complete: {
