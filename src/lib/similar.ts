@@ -24,16 +24,39 @@ export function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number 
 export const comparable = (traits: readonly string[], eligible: ReadonlySet<string>) => new Set(traits.filter(t => eligible.has(t)));
 
 const nameOf = (s: SimilarSite) => s.name ?? s.domain;
+/** Each brand's comparable signals, made once for a list of brands and a set of eligible signals, and where each domain first sits in
+ *  the list. 18 Dec 2026 · the sweep asks for every brand's similar brands against the same list: until now each ask rebuilt every
+ *  brand's set and every pair's shared list (566 × 566 of each, about 2 s of computing a pass, growing with the square of the panel). */
+const comparableCache = new WeakMap<readonly SimilarSite[], { sig: string; n: number; sets: Set<string>[]; first: Map<string, number> }>();
+function comparables(sites: readonly SimilarSite[], eligible: ReadonlySet<string>) {
+  const sig = [...eligible].sort().join("\u0001");
+  let c = comparableCache.get(sites);
+  if (!c || c.sig !== sig || c.n !== sites.length) {
+    const first = new Map<string, number>();
+    sites.forEach((s, k) => { if (!first.has(s.domain)) first.set(s.domain, k); });
+    comparableCache.set(sites, c = { sig, n: sites.length, sets: sites.map(s => comparable(s.traits, eligible)), first });
+  }
+  return c;
+}
 export function similarBrands(domain: string, sites: readonly SimilarSite[], eligible: ReadonlySet<string>, o: { min?: number; max?: number } = {}): SimilarResult {
   const min = o.min ?? SIMILAR_MIN, max = o.max ?? SIMILAR_MAX;
-  const self = sites.find(s => s.domain === domain);
-  const mine = self ? comparable(self.traits, eligible) : new Set<string>();
-  const items = !mine.size ? [] : sites.filter(s => s.domain !== domain).map(s => {
-    const t = comparable(s.traits, eligible);
-    return { domain: s.domain, name: nameOf(s), sector: s.sector, sameSector: !!self && s.sector === self.sector, overlap: jaccard(mine, t), shared: [...mine].filter(k => t.has(k)).sort(), href: brandPath(s.domain) };
-  }).filter(s => s.overlap >= min && s.shared.length >= SIMILAR_MIN_SHARED)
+  const c = comparables(sites, eligible), at = c.first.get(domain);
+  const self = at === undefined ? undefined : sites[at];
+  const mine = at === undefined ? new Set<string>() : c.sets[at]!;
+  const items: SimilarBrand[] = [];
+  if (mine.size) for (let k = 0; k < sites.length; k++) {
+    const s = sites[k]!;
+    if (s.domain === domain) continue;
+    // The overlap first, as a count; the list of shared signals is built only for a brand that clears the bar.
+    const t = c.sets[k]!;
+    let i = 0; for (const x of mine) if (t.has(x)) i++;
+    const u = mine.size + t.size - i, overlap = u ? i / u : 0;
+    if (!(overlap >= min) || i < SIMILAR_MIN_SHARED) continue;
+    items.push({ domain: s.domain, name: nameOf(s), sector: s.sector, sameSector: !!self && s.sector === self.sector, overlap, shared: [...mine].filter(x => t.has(x)).sort(), href: brandPath(s.domain) });
+  }
+  items
     .sort((a, b) => b.overlap - a.overlap || Number(b.sameSector) - Number(a.sameSector) || a.name.localeCompare(b.name) || a.domain.localeCompare(b.domain))
-    .slice(0, max);
+    .splice(max);
   const enough = items.length >= SIMILAR_ENOUGH, pctMin = Math.round(min * 100);
   const line = !mine.size ? "No measured headline signal on this brand's latest capture yet, so there is nothing to compare."
     : enough ? `The ${items.length} tracked brands sharing the most measured headline signals with it (at least ${pctMin}% overlap and ${SIMILAR_MIN_SHARED} shared signals).`

@@ -238,12 +238,43 @@ export function sectorField(i: DataInput, sector: string) {
   return brandField({ title: `${sectorName(sector)}: where each brand sits now`, note: `Across: ${FIELD_AXES.x.measure} Up: ${FIELD_AXES.y.measure}`, sector, sectorName: sectorName(sector), axes: FIELD_AXES,
     brands: now.map(r => ({ domain: r.domain, name: n(r.domain), x: r.h1_size_px ?? null, y: r.whitespace_ratio ?? null })), words: { x: ["Bigger headlines", "Smaller headlines"], y: ["more white space", "denser first screens"] } });
 }
-/** Headline signals a brand shows that most of its sector does not, and the reverse; shares over the sector's current captures that can answer. */
+/** What every brand of one sector is contrasted against, counted once: per headline signal, how many of the sector's current rows can
+ *  answer it (`K`) and how many of those show it (`H`), and each brand's own current rows (`nowBy`) so its share can be taken out.
+ *  18 Dec 2026 · `signalContrast` used to rebuild the sector's rows for every brand, and for every history row it rebuilt the list of
+ *  active brands: at 566 brands that was the 7 to 14 seconds of the sweep's per-brand sector step, and the work grew with the cube of the
+ *  panel. Counted once per sector it grows with the panel. Kept per input (the input is never changed after it is loaded). */
+type ContrastBase = { history: DataInput["history"]; sites: DataInput["sites"]; headline: DataInput["headline"]; n: number; act: Set<string>; nowBy: Map<string, DataInput["history"]>; K: Map<string, number>; H: Map<string, number> };
+const contrastBases = new WeakMap<DataInput, Map<string, ContrastBase>>();
+function contrastBase(i: DataInput, sector: string): ContrastBase {
+  let m = contrastBases.get(i);
+  if (!m) contrastBases.set(i, m = new Map());
+  let b = m.get(sector);
+  if (!b || b.history !== i.history || b.sites !== i.sites || b.headline !== i.headline || b.n !== i.history.length + i.sites.length + i.headline.length) {
+    const act = new Set(activeSites(i, [sector]).map(s => s.domain)), keys = [...new Set(i.headline.map(h => h.key))];
+    const nowBy = new Map<string, DataInput["history"]>(), K = new Map<string, number>(), H = new Map<string, number>();
+    for (const r of i.history) {
+      if (!r.now || !act.has(r.domain)) continue;
+      const mine = nowBy.get(r.domain);
+      if (mine) mine.push(r); else nowBy.set(r.domain, [r]);
+      const t = traitsOf(r);
+      for (const k of keys) if (knows(k, r)) { K.set(k, (K.get(k) ?? 0) + 1); if (t.has(k)) H.set(k, (H.get(k) ?? 0) + 1); }
+    }
+    m.set(sector, b = { history: i.history, sites: i.sites, headline: i.headline, n: i.history.length + i.sites.length + i.headline.length, act, nowBy, K, H });
+  }
+  return b;
+}
+/** Headline signals a brand shows that most of its sector does not, and the reverse; shares over the sector's current captures that can
+ *  answer, the brand's own left out. */
 export function signalContrast(i: DataInput, domain: string) {
-  const s = i.sites.find(x => x.domain === domain), now = s ? i.history.filter(r => r.now && r.domain !== domain && activeSites(i, [s.sector]).some(a => a.domain === r.domain)) : [];
+  const s = i.sites.find(x => x.domain === domain);
   const me = i.history.find(r => r.now && r.domain === domain);
   if (!s || !me) return { has: [], lacks: [] };
-  const share = (k: string) => { const rs = now.filter(r => knows(k, r)); return rs.length ? { v: rs.filter(r => traitsOf(r).has(k)).length / rs.length, n: rs.length } : null; };
+  const b = contrastBase(i, s.sector), own = b.act.has(domain) ? b.nowBy.get(domain) ?? [] : [];
+  const share = (k: string) => {
+    let n = b.K.get(k) ?? 0, v = b.H.get(k) ?? 0;
+    for (const r of own) if (knows(k, r)) { n--; if (traitsOf(r).has(k)) v--; }
+    return n ? { v: v / n, n } : null;
+  };
   const rows = i.headline.filter(h => knows(h.key, me)).map(h => ({ ...h, mine: traitsOf(me).has(h.key), sector: share(h.key) })).filter((x): x is typeof x & { sector: { v: number; n: number } } => !!x.sector);
   return {
     has: rows.filter(x => x.mine && x.sector.v < SIT.minority).sort((a, b) => a.sector.v - b.sector.v || a.key.localeCompare(b.key)).slice(0, SIT.picks),
