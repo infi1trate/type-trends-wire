@@ -806,6 +806,13 @@
       "when": 1797522760339,
       "tag": "0114_gallery_drawable_stamps",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797605929775,
+      "tag": "0115_capture_functions_v2",
+      "breakpoints": true
     }
   ]
 }

@@ -7074,6 +7074,12 @@ export type Database = {
           id: number
         }[]
       }
+      story_build_carousel_v2: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+        }[]
+      }
       story_build_checks: {
         Args: { p_ids: number[]; p_since?: string }
         Returns: {
@@ -7118,8 +7124,36 @@ export type Database = {
           theme: string
         }[]
       }
+      story_build_sides_v2: {
+        Args: { p_ids: number[] }
+        Returns: {
+          accent: string
+          archive_url: string
+          bg: string
+          body: string
+          captured_at: string
+          h1: string
+          hero_media: string
+          id: number
+          lx_ctas: Json
+          lx_h1: string
+          lx_h2: Json
+          palette: Json
+          tags: Json
+          theme: string
+        }[]
+      }
       story_build_sources: { Args: Record<PropertyKey, never>; Returns: Json }
       story_build_texts: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+          lx_ctas: Json
+          lx_h1: string
+          lx_h2: Json
+        }[]
+      }
+      story_build_texts_v2: {
         Args: { p_ids: number[] }
         Returns: {
           id: number
@@ -7151,6 +7185,14 @@ export type Database = {
         }[]
       }
       study_snaps: {
+        Args: { p_ids: number[] }
+        Returns: {
+          id: number
+          palette: Json
+          skeleton: boolean
+        }[]
+      }
+      study_snaps_v2: {
         Args: { p_ids: number[] }
         Returns: {
           id: number
