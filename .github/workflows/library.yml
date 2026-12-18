@@ -4,6 +4,13 @@ on:
     - cron: "41 * * * *"   # hourly check slice: 1/24 of the library, only pages whose server HTML changed
     - cron: "17 7 * * *"   # daily vanguard: a full look at the brands the site lists as leading (about 45)
     - cron: "11 4 * * 6"   # Saturdays: full library snapshot (discovery, all pages, mobile)
+  # 18 Dec 2026 · GitHub fires the hourly schedule above five to seven times a day here, up to ten hours apart, so the library is
+  # read in lumps of eight to twelve slices. Each of these other scheduled jobs finishing is one more chance to run the hourly
+  # check (about fourteen more a day). Such a run does the slices owed since the last check and stops at once when none is owed.
+  # The watchdog is NOT in this list on purpose: it runs after every crawl, so listing it would chain the two to each other.
+  workflow_run:
+    workflows: [wayback-backfill, render-queue, discourse-sampler, leading-indicators]
+    types: [completed]
   workflow_dispatch:
     inputs:
       mode:
@@ -32,7 +39,7 @@ on:
         default: "0"
 # Hourly slices queue among themselves; the long full runs queue among themselves. A slice may overlap a full run: it only
 # refetches server HTML for about two dozen sites per slice (up to twelve slices in one run when earlier hours were missed).
-concurrency: { group: "library-${{ github.event.schedule == '41 * * * *' && 'slice' || 'full' }}", cancel-in-progress: false }
+concurrency: { group: "library-${{ (github.event.schedule == '41 * * * *' || github.event_name == 'workflow_run') && 'slice' || 'full' }}", cancel-in-progress: false }
 defaults:
   run:
     working-directory: crawler
@@ -42,44 +49,50 @@ jobs:
     # A full pass takes about 45 minutes per 300 brands at eight at a time. 340 minutes leaves room for 1,000 brands plus
     # the tests; past about 1,800 brands the weekly full run has to be split by slice.
     timeout-minutes: 340
+    env:
+      # 1 = an hourly check (its own schedule, or another job finishing); 0 = a full run or one started by hand.
+      HOURLY: ${{ (github.event.schedule == '41 * * * *' || github.event_name == 'workflow_run') && '1' || '0' }}
+      # 1 = started by another job finishing: it runs only when a slice is owed.
+      NUDGED: ${{ github.event_name == 'workflow_run' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: crawler/package-lock.json }
-      - run: npm ci
-      - uses: actions/cache@v4
-        with: { path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('crawler/package-lock.json') }}" }
-      # 13 Dec 2026, 1:22 pm ET: the day's one scheduled run died here in a second, on a 403 from a package mirror that has nothing
-      # to do with the crawl (apt update failed). Three tries, half a minute apart.
-      - run: for i in 1 2 3; do npx playwright install --with-deps chromium && exit 0; echo "browser install failed (try $i)"; sleep 30; done; exit 1
-      # The hourly slices skip the test suite; the daily and weekly runs keep it.
-      - if: github.event.schedule != '41 * * * *'
-        run: npm test
-      # GitHub runs this hourly schedule only two or three times a day here (2 Dec 2026: 2 of 24 firings in a day, hours
-      # late), and a run used to check only the slice of the hour it happened to start in, so most of the library waited
-      # for Saturday's full pass. A run now checks every hourly slice owed since the last hourly run, twelve at most.
+      # A run checks every hourly slice owed since the last hourly run, twelve at most (2 Dec 2026: GitHub ran 2 of 24 firings in
+      # a day, and a run used to check only the slice of the hour it started in). Worked out first, before anything is installed,
+      # so a run started by another job that finds nothing owed costs a few seconds.
       - name: Read when the last hourly check ran
-        if: github.event.schedule == '41 * * * *'
+        if: env.HOURLY == '1'
         uses: actions/cache/restore@v4
         with: { path: crawler/.slice-clock, key: "library-slice-clock-${{ github.run_id }}", restore-keys: "library-slice-clock-" }
       - name: Pick the slices owed
-        if: github.event.schedule == '41 * * * *'
+        if: env.HOURLY == '1'
         run: |
           now=$(date -u +%s); last=$(cat .slice-clock/last 2>/dev/null || echo 0)
-          case "$last" in ''|*[!0-9]*) last=0;; esac
-          owed=$(( (now - last + 1800) / 3600 ))
-          if [ "$owed" -lt 1 ]; then owed=1; fi
-          if [ "$owed" -gt 12 ]; then owed=12; fi
-          h=$(date -u +%-H); list=""
-          for k in $(seq $((owed - 1)) -1 0); do list="$list $(( (h - k + 24) % 24 ))/24"; done
-          echo "hourly check: $owed slice(s) owed:$list"
-          echo "SLICES=$list" >> "$GITHUB_ENV"
+          out=$(NOW="$now" LAST="$last" NUDGED="$NUDGED" node src/slices-owed.js)
+          echo "$out"
+          echo "SLICES=$(echo "$out" | sed -n 's/^slices://p')" >> "$GITHUB_ENV"
+          echo "OWED=$(echo "$out" | sed -n 's/^owed://p')" >> "$GITHUB_ENV"
           echo "SLICE_NOW=$now" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: env.OWED != '0'
+        with: { node-version: 22, cache: npm, cache-dependency-path: crawler/package-lock.json }
+      - run: npm ci
+        if: env.OWED != '0'
+      - uses: actions/cache@v4
+        if: env.OWED != '0'
+        with: { path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('crawler/package-lock.json') }}" }
+      # 13 Dec 2026, 1:22 pm ET: the day's one scheduled run died here in a second, on a 403 from a package mirror that has nothing
+      # to do with the crawl (apt update failed). Three tries, half a minute apart.
+      - if: env.OWED != '0'
+        run: for i in 1 2 3; do npx playwright install --with-deps chromium && exit 0; echo "browser install failed (try $i)"; sleep 30; done; exit 1
+      # The hourly slices skip the test suite; the daily and weekly runs keep it.
+      - if: env.HOURLY != '1'
+        run: npm test
       - name: Library crawl
+        if: env.OWED != '0'
         env:
           CRAWL_ENDPOINT: https://slug.global/api/public/ingest-crawl
           CRAWL_SECRET: ${{ secrets.CRAWL_SECRET }}
-          LIBRARY_MODE: ${{ inputs.mode || (github.event.schedule == '41 * * * *' && 'check' || 'full') }}
+          LIBRARY_MODE: ${{ inputs.mode || (env.HOURLY == '1' && 'check' || 'full') }}
           VANGUARD: ${{ inputs.vanguard || (github.event.schedule == '17 7 * * *' && '1' || '0') }}
           LIMIT: ${{ inputs.limit || '0' }}
           ONBOARDING: ${{ inputs.onboarding || '0' }}
@@ -101,9 +114,9 @@ jobs:
           fi
           npm run library
       - name: Note when this hourly check ran
-        if: github.event.schedule == '41 * * * *' && success()
+        if: env.HOURLY == '1' && env.OWED != '0' && success()
         run: mkdir -p .slice-clock && echo "$SLICE_NOW" > .slice-clock/last
-      - if: github.event.schedule == '41 * * * *' && success()
+      - if: env.HOURLY == '1' && env.OWED != '0' && success()
         uses: actions/cache/save@v4
         with: { path: crawler/.slice-clock, key: "library-slice-clock-${{ github.run_id }}" }
       - if: always()
