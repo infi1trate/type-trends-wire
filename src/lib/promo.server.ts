@@ -2,6 +2,7 @@
 import type { supabaseAnon } from "./mcp/supabase";
 import { PROMO_COLS, promoTexts, seasonalEventIds } from "./promo";
 import { chunked, pooled } from "./pooled";
+import { v2First } from "./fn-v2";
 
 type Db = ReturnType<typeof supabaseAnon>;
 /** Texts per snapshot id, 200 ids a request, six requests at once (8 Dec 2026: they were read one after another, about 3 s of the
@@ -9,14 +10,16 @@ type Db = ReturnType<typeof supabaseAnon>;
 export async function snapshotTexts(db: Db, ids: (number | null | undefined)[], /** Roadmap 3 · `fn`: ask `story_build_texts` (a request per 1,000 captures); the chunked reads when it fails. */ o: { fn?: boolean } = {}): Promise<Map<number, string[]>> {
   const want = [...new Set(ids.filter((x): x is number => typeof x === "number"))], out = new Map<number, string[]>();
   if (o.fn) try {
-    const got = new Map<number, string[]>();
-    for (let f = 0; want.length; f += 1000) {
-      const { data, error } = await (db as unknown as { rpc: (n: string, a: Record<string, unknown>) => any }).rpc("story_build_texts", { p_ids: want }).order("id").range(f, f + 999); // eslint-disable-line @typescript-eslint/no-explicit-any
-      if (error) throw error;
-      for (const r of (data ?? []) as { id: number; lx_h1?: unknown; lx_h2?: unknown; lx_ctas?: unknown }[]) got.set(r.id, promoTexts(r));
-      if ((data ?? []).length < 1000) break;
-    }
-    return got;
+    return await v2First("story_build_texts", async fn => {
+      const got = new Map<number, string[]>();
+      for (let f = 0; want.length; f += 1000) {
+        const { data, error } = await (db as unknown as { rpc: (n: string, a: Record<string, unknown>) => any }).rpc(fn, { p_ids: want }).order("id").range(f, f + 999); // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (error) throw error;
+        for (const r of (data ?? []) as { id: number; lx_h1?: unknown; lx_h2?: unknown; lx_ctas?: unknown }[]) got.set(r.id, promoTexts(r));
+        if ((data ?? []).length < 1000) break;
+      }
+      return got;
+    });
   } catch { /* the chunked reads below */ }
   const parts = await pooled(chunked(want, 200), 6, async part => {
     const { data, error } = await db.from("library_snapshots").select(`id,${PROMO_COLS}`).in("id", part);

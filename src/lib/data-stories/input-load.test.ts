@@ -72,7 +72,7 @@ describe("the studies' shared input", () => {
     expect(old.asked).toEqual(["carousel:false", "checks:old"]);
     const reader = await load({});
     expect(reader.v).toEqual(old.v);
-    expect(reader.req).toEqual({ library_sites: 1, history: 1, library_events: 2, "rpc:study_capture_stamps": 1, "rpc:study_snaps": 2 });
+    expect(reader.req).toEqual({ library_sites: 1, history: 1, library_events: 2, "rpc:study_capture_stamps": 1, "rpc:study_snaps_v2": 2 });
     expect(reader.asked).toEqual(["carousel:true", "checks:fn"]);
     const s = store();
     const first = await load({ store: s.st });
@@ -97,7 +97,7 @@ describe("the studies' shared input", () => {
   });
   it("reads the rows again on any doubt: no sources, another print, a malformed value, other ids, no store", async () => {
     const old = await load({ plain: true });
-    const reads = (r: { req: Record<string, number> }) => [r.req["library_events"] ?? 0, r.req["rpc:study_capture_stamps"] ?? 0, r.req["rpc:study_snaps"] ?? 0];
+    const reads = (r: { req: Record<string, number> }) => [r.req["library_events"] ?? 0, r.req["rpc:study_capture_stamps"] ?? 0, r.req["rpc:study_snaps_v2"] ?? 0];
     // No sources: nothing reused, nothing saved.
     const none = store(null);
     expect(reads(await load({ store: none.st }))).toEqual([2, 1, 2]);
@@ -141,12 +141,19 @@ describe("the studies' shared input", () => {
   });
   it("a function that fails falls back to the old reader with the same answer, and that answer's stamps are not stored", async () => {
     const old = await load({ plain: true });
-    fx.broken.add("study_capture_stamps"); fx.broken.add("study_snaps"); fx.broken.add("checks");
+    fx.broken.add("study_capture_stamps"); fx.broken.add("study_snaps_v2"); fx.broken.add("study_snaps"); fx.broken.add("checks");
     const s = store(), r = await load({ store: s.st });
     expect(r.v).toEqual(old.v);
     expect(r.req["library_snapshots"]).toBe(11);
     expect(r.asked).toEqual(["carousel:true", "checks:fn", "checks:old"]);
     expect(s.saved).not.toContain("study:stamps");
+    expect([r.req["rpc:study_snaps_v2"], r.req["rpc:study_snaps"]].every(n => (n ?? 0) > 0)).toBe(true); // both asked, both failed
+    // Turn 5 · only the `_v2` function fails: the first version answers and the chunked reads are not made.
+    fx.broken.clear(); fx.broken.add("study_snaps_v2");
+    const first = await load({});
+    expect(first.v).toEqual(old.v);
+    expect(first.req["rpc:study_snaps"]).toBe(2);
+    expect(first.req["library_snapshots"]).toBeUndefined();
   });
   it("a reader's page never opens the store; only a load started inside the sweep's call does", async () => {
     const m = await import("./data.server"), s = store();
@@ -168,9 +175,9 @@ describe("the studies' shared input", () => {
     expect(s.kept.get("study:snaps")!.value).toEqual({ $pieces: pieces.length });
     const again = await load({ store: s.st, maxBytes });
     expect(again.v).toEqual(old.v);
-    expect(again.req["rpc:study_snaps"]).toBeUndefined(); // the finish row's input.reqs.snaps: 0
+    expect(again.req["rpc:study_snaps_v2"]).toBeUndefined(); // the finish row's input.reqs.snaps: 0
     expect(again.req).toEqual({ library_sites: 1, history: 1 });
-    const reads = async () => (await load({ store: s.st, maxBytes })).req["rpc:study_snaps"] ?? 0;
+    const reads = async () => (await load({ store: s.st, maxBytes })).req["rpc:study_snaps_v2"] ?? 0;
     const good = new Map(s.kept), back = () => { s.kept.clear(); for (const [k, v] of good) s.kept.set(k, v); };
     // One piece missing; one piece with another print; a head naming more pieces than there are: read again, same answer.
     s.kept.delete("study:snaps:1"); expect(await reads()).toBe(2); back();
@@ -186,7 +193,7 @@ describe("the studies' shared input", () => {
     expect(s.kept.has("study:snaps:0")).toBe(true); // left over, with the earlier print
     const after = await load({ store: moved });
     expect(after.v).toEqual(old.v);
-    expect(after.req["rpc:study_snaps"]).toBeUndefined();
+    expect(after.req["rpc:study_snaps_v2"]).toBeUndefined();
   });
   it("cuts a 2.5 MB value into rows under the limit and puts it together only from a whole set with one print", async () => {
     const { inPieces, pieceKey, piecesHead, storedWhole, inputPrint, PIECES_MAX } = await import("../stories/build-inputs");

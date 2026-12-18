@@ -3,6 +3,7 @@
 import type { supabaseAnon } from "./mcp/supabase";
 import { carouselEventIds, inheritedCarousel, type FlagCapture } from "./carousel";
 import { chunked, pooled } from "./pooled";
+import { v2First } from "./fn-v2";
 
 type Db = ReturnType<typeof supabaseAnon>;
 /** Snapshot ids on a carousel, 200 ids a request. A live capture with no `hero_carousel` key takes the value of the nearest later flagged
@@ -10,14 +11,16 @@ type Db = ReturnType<typeof supabaseAnon>;
 export async function carouselSnapshots(db: Db, ids: (number | null | undefined)[], /** Roadmap 3 · `fn`: ask `story_build_carousel` (the same rule in the database, a request per 1,000 carousel captures); the reads below when it fails. */ o: { fn?: boolean } = {}): Promise<Set<number>> {
   const want = [...new Set(ids.filter((x): x is number => typeof x === "number"))];
   if (o.fn) try {
-    const out = new Set<number>();
-    for (let f = 0; want.length; f += 1000) {
-      const { data, error } = await (db as unknown as { rpc: (n: string, a: Record<string, unknown>) => any }).rpc("story_build_carousel", { p_ids: want }).order("id").range(f, f + 999); // eslint-disable-line @typescript-eslint/no-explicit-any
-      if (error) throw error;
-      for (const r of (data ?? []) as { id: number }[]) out.add(r.id);
-      if ((data ?? []).length < 1000) break;
-    }
-    return out;
+    return await v2First("story_build_carousel", async fn => {
+      const out = new Set<number>();
+      for (let f = 0; want.length; f += 1000) {
+        const { data, error } = await (db as unknown as { rpc: (n: string, a: Record<string, unknown>) => any }).rpc(fn, { p_ids: want }).order("id").range(f, f + 999); // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (error) throw error;
+        for (const r of (data ?? []) as { id: number }[]) out.add(r.id);
+        if ((data ?? []).length < 1000) break;
+      }
+      return out;
+    });
   } catch { /* the chunked reads below */ }
   type Row = { id: number; domain: string; page_type: string; viewport: string; captured_at: string; source: string; hc?: unknown };
   const rows: Row[] = [];

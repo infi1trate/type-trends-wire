@@ -63,7 +63,7 @@ function standIn(t: Record<string, Row[]>, o: { fail?: string } = {}) {
   const query = (target: string, rows: () => Row[]) => {
     const f: ((r: Row) => boolean)[] = [], ord: [string, boolean][] = []; let lo = 0, hi = Infinity, single = false;
     const q: Row = new Proxy({}, { get: (_x, m: string) => {
-      if (m === "then") return (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => { by[target] = (by[target] ?? 0) + 1; if (o.fail === target) return Promise.resolve({ data: null, error: new Error(`${target} failed`) }).then(ok, bad); let out = rows().filter(r => f.every(g => g(r))); for (const [c, asc] of [...ord].reverse()) out = [...out].sort((a, b) => (asc ? 1 : -1) * cmp(a[c], b[c])); out = out.slice(lo, hi); return Promise.resolve({ data: single ? out[0] ?? null : out, error: null }).then(ok, bad); };
+      if (m === "then") return (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => { by[target] = (by[target] ?? 0) + 1; if (o.fail === target || `${o.fail}_v2` === target) return Promise.resolve({ data: null, error: new Error(`${target} failed`) }).then(ok, bad); let out = rows().filter(r => f.every(g => g(r))); for (const [c, asc] of [...ord].reverse()) out = [...out].sort((a, b) => (asc ? 1 : -1) * cmp(a[c], b[c])); out = out.slice(lo, hi); return Promise.resolve({ data: single ? out[0] ?? null : out, error: null }).then(ok, bad); };
       const op: Record<string, (c: string, v: any) => void> = { // eslint-disable-line @typescript-eslint/no-explicit-any
         eq: (c, v) => f.push(r => r[c] === v), neq: (c, v) => f.push(r => r[c] !== v), gte: (c, v) => f.push(r => r[c] >= v), lte: (c, v) => f.push(r => r[c] <= v),
         in: (c, v) => { const s = new Set(v); f.push(r => s.has(r[c])); },
@@ -81,7 +81,7 @@ function standIn(t: Record<string, Row[]>, o: { fail?: string } = {}) {
     story_build_sides: a => (a["p_ids"] as number[]).map(id => snapById.get(id)).filter((s): s is Row => !!s).sort((x, y) => x["id"] - y["id"]).map(s => ({ ...s, tags: tagOf.get(s["id"])?.["tags"] ?? null })),
     story_build_google_fonts: a => { const w = new Set((a["p_families"] as string[]).map(x => x.toLowerCase())); return t["font_catalog"]!.filter(x => x["source"] === "google" && w.has(x["family"].toLowerCase())).map(x => ({ family: x["family"] })); },
   };
-  const db = { from: (table: string) => query(table, () => t[table === "library_event_feed" ? "library_events" : table] ?? []), rpc: (fn: string, a: Row = {}) => { if (!fns[fn]) throw new Error(`no stand-in for ${fn}`); let got: Row[] | null = null; return query(`rpc:${fn}`, () => (got ??= fns[fn]!(a))); } };
+  const db = { from: (table: string) => query(table, () => t[table === "library_event_feed" ? "library_events" : table] ?? []), rpc: (asked: string, a: Row = {}) => { const fn = asked.replace(/_v2$/, ""); if (!fns[fn]) throw new Error(`no stand-in for ${asked}`); let got: Row[] | null = null; return query(`rpc:${asked}`, () => (got ??= fns[fn]!(a))); } };
   return { db, by, total: () => Object.values(by).reduce((x, y) => x + y, 0), reset: () => { for (const k of Object.keys(by)) delete by[k]; } };
 }
 const fresh = async (t: Record<string, Row[]>, o: { fail?: string } = {}) => { current = standIn(t, o); (await import("./memo")).clearAllMemosForDev(); };
@@ -152,7 +152,8 @@ describe("the sweep's rebrands record", () => {
     expect(neu.partial).toBeUndefined();
     expect(total).toBeLessThanOrEqual(15);
     expect(total).toBeLessThan(oldTotal);
-    for (const fn of ["checks", "sides", "google_fonts"]) expect(by[`rpc:story_build_${fn}`] ?? 0, fn).toBeGreaterThan(0);
+    for (const fn of ["checks", "sides_v2", "google_fonts"]) expect(by[`rpc:story_build_${fn}`] ?? 0, fn).toBeGreaterThan(0);
+    expect(by["rpc:story_build_sides"] ?? 0).toBe(0);
     expect(by["library_tags"] ?? 0).toBe(0);
     expect(old.rows.length).toBeGreaterThan(0);
     console.info("rebrands compute requests:", total, JSON.stringify(by), "· chunked load:", oldTotal);
@@ -164,5 +165,11 @@ describe("the sweep's rebrands record", () => {
     await fresh(t, { fail: "rpc:story_build_sides" });
     expect(plain(await sweepLoad())).toEqual(want);
     expect(current.by["library_tags"]).toBeGreaterThan(0);
+    expect([current.by["rpc:story_build_sides_v2"], current.by["rpc:story_build_sides"]].every(n => (n ?? 0) > 0)).toBe(true); // asked in that order, both failed
+    // Turn 5 · only the `_v2` function fails: the first version answers, and the chunked reads are not made.
+    await fresh(t, { fail: "rpc:story_build_sides_v2" });
+    expect(plain(await sweepLoad())).toEqual(want);
+    expect(current.by["rpc:story_build_sides"]).toBeGreaterThan(0);
+    expect(current.by["library_tags"] ?? 0).toBe(0);
   }, 60_000);
 });

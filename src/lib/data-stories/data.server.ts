@@ -74,11 +74,12 @@ export function stampsOf(groups: unknown): Stamp[] | null {
 export const SNAP_FN_CHUNK = 1000;
 async function snapsByFn(db: Db, ids: number[]): Promise<SnapMeta[]> {
   const [{ bounded }, { PAGES_AT_ONCE }] = await Promise.all([import("../stories/load-plan"), import("../integrity.server")]);
-  const parts = await bounded(chunked(ids, SNAP_FN_CHUNK), PAGES_AT_ONCE, async part => {
-    const { data, error } = await db.rpc("study_snaps", { p_ids: part });
+  const { v2First } = await import("../fn-v2");
+  const parts = await v2First("study_snaps", fn => bounded(chunked(ids, SNAP_FN_CHUNK), PAGES_AT_ONCE, async part => {
+    const { data, error } = await (db as unknown as { rpc: (n: string, a: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> }).rpc(fn, { p_ids: part });
     if (error) throw error;
     return ((data ?? []) as { id: number; skeleton: boolean; palette: unknown }[]).map(r => ({ id: r.id, skeleton: r.skeleton === true, palette: paletteOf(r.palette) }));
-  });
+  }));
   return parts.flat();
 }
 /** The stored form of the snaps: the ids asked, and per capture its id, skeleton flag and palette pairs. */

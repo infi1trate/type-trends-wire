@@ -71,7 +71,7 @@ function standIn(t: Record<string, Row[]>) {
     story_build_google_fonts: a => { const w = new Set((a["p_families"] as string[]).map(x => x.toLowerCase())); return t["font_catalog"]!.filter(x => x["source"] === "google" && w.has(x["family"].toLowerCase())).map(x => ({ family: x["family"] })); },
     story_build_readings: () => [],
   };
-  const db = { from: (name: string) => query(name, () => t[name === "library_snapshot_fields" ? "library_snapshots" : name] ?? []), rpc: (name: string, a: Row = {}) => { if (!fns[name]) throw new Error(`no stand-in for ${name}`); let got: Row[] | null = null; return query(`rpc:${name}`, () => (got ??= fns[name]!(a))); } };
+  const db = { from: (name: string) => query(name, () => t[name === "library_snapshot_fields" ? "library_snapshots" : name] ?? []), rpc: (asked: string, a: Row = {}) => { const fn = asked.replace(/_v2$/, ""); if (!fns[fn]) throw new Error(`no stand-in for ${asked}`); let got: Row[] | null = null; return query(`rpc:${asked}`, () => (got ??= fns[fn]!(a))); } };
   return { db, by, total: () => Object.values(by).reduce((x, y) => x + y, 0), reset: () => { for (const k of Object.keys(by)) delete by[k]; } };
 }
 
@@ -105,7 +105,7 @@ describe("the story build's load", () => {
     // Fewer requests each step: the old readers ask per 25 brands, per 100 and per 200 captures.
     expect(fresh.total).toBeLessThan(old.total / 2);
     expect(kept.total).toBeLessThan(fresh.total);
-    for (const fn of ["checks", "captures", "carousel", "texts"]) expect(fresh.by[`rpc:story_build_${fn}`] ?? 0, fn).toBeGreaterThan(0);
+    for (const fn of ["checks", "captures", "carousel_v2", "texts_v2"]) expect(fresh.by[`rpc:story_build_${fn}`] ?? 0, fn).toBeGreaterThan(0);
   }, 60_000);
 
   it("makes the same number of requests at 566 and at 5,660 brands, except the reads that page 1,000 rows at a time", async () => {
@@ -120,7 +120,7 @@ describe("the story build's load", () => {
         library_events: pagesOf(changes) * (stored ? 1 : 2),                                                    // the window's changes; and every measured change when rebrands are computed
         "rpc:story_build_checks": pagesOf(changes) * (stored ? 1 : 2),                                         // their checks, marks and newest captures
         "rpc:story_build_captures": pagesOf(n(t, "library_snapshots", s => changed.has(s["domain"]))),         // captures of the brands with a change to judge
-        "rpc:story_build_texts": pagesOf(cited),                                                                // captures the window's changes cite
+        "rpc:story_build_texts_v2": pagesOf(cited),                                                                // captures the window's changes cite
         library_snapshots: 2 * (2 + 6 * pagesOf(week / 6)),                                                     // the census and the surfaces: two bounds and six id slices of the last eight days' captures, each
       };
     };
