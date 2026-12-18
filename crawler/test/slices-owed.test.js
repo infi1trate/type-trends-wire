@@ -67,9 +67,13 @@ test("the workflow: other jobs start the hourly check, the watchdog does not, an
   assert.ok(steps.indexOf("Pick the slices owed") < steps.indexOf("npm ci"), "what is owed is worked out before anything is installed");
   // Every step after the pick that installs or crawls stands down when nothing is owed.
   const after = steps.slice(steps.indexOf("Pick the slices owed"));
-  assert.match(after, /uses: actions\/setup-node@v4\n\s+if: env\.OWED != '0'/);
-  assert.match(after, /- run: npm ci\n\s+if: env\.OWED != '0'/);
-  assert.match(after, /- if: env\.OWED != '0'\n\s+run: for i in 1 2 3; do npx playwright install/);
-  assert.match(after, /- name: Library crawl\n\s+if: env\.OWED != '0'/);
-  assert.match(y, /Note when this hourly check ran\n\s+if: env\.HOURLY == '1' && env\.OWED != '0' && success\(\)/);
+  assert.match(after, /uses: actions\/setup-node@v4\n\s+if: env\.STAND_DOWN != '1'/);
+  assert.match(after, /- run: npm ci\n\s+if: env\.STAND_DOWN != '1'/);
+  assert.match(after, /- if: env\.STAND_DOWN != '1'\n\s+run: for i in 1 2 3; do npx playwright install/);
+  assert.match(after, /- name: Library crawl\n\s+if: env\.STAND_DOWN != '1'/);
+  // GitHub reads an unset value as 0: a step that tests a value against '0' is skipped on every run that never set it (the
+  // daily and weekly full runs, and runs started by hand). Steps stand down on a flag that is set to '1' and tested against '1'.
+  assert.ok(!/!= '0'/.test(y.replace(/^\s*#.*$/gm, "")), "no step tests a value against '0'");
+  assert.ok(y.includes(`if [ "$(echo "$out" | sed -n 's/^owed://p')" = "0" ]; then echo "STAND_DOWN=1" >> "$GITHUB_ENV"; fi`));
+  assert.match(y, /Note when this hourly check ran\n\s+if: env\.HOURLY == '1' && env\.STAND_DOWN != '1' && success\(\)/);
 });

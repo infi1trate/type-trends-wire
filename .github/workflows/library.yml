@@ -70,25 +70,28 @@ jobs:
           out=$(NOW="$now" LAST="$last" NUDGED="$NUDGED" node src/slices-owed.js)
           echo "$out"
           echo "SLICES=$(echo "$out" | sed -n 's/^slices://p')" >> "$GITHUB_ENV"
-          echo "OWED=$(echo "$out" | sed -n 's/^owed://p')" >> "$GITHUB_ENV"
+          # STAND_DOWN is written only when nothing is owed. The steps below test "env.STAND_DOWN != '1'", never "!= '0'" on a
+          # value that may be unset: GitHub reads an unset value as 0, so "unset != '0'" is false and a full run or a run started
+          # by hand would skip its install and its crawl (it did, once, on 18 Dec 2026, in a dry run).
+          if [ "$(echo "$out" | sed -n 's/^owed://p')" = "0" ]; then echo "STAND_DOWN=1" >> "$GITHUB_ENV"; fi
           echo "SLICE_NOW=$now" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
-        if: env.OWED != '0'
+        if: env.STAND_DOWN != '1'
         with: { node-version: 22, cache: npm, cache-dependency-path: crawler/package-lock.json }
       - run: npm ci
-        if: env.OWED != '0'
+        if: env.STAND_DOWN != '1'
       - uses: actions/cache@v4
-        if: env.OWED != '0'
+        if: env.STAND_DOWN != '1'
         with: { path: ~/.cache/ms-playwright, key: "playwright-${{ runner.os }}-${{ hashFiles('crawler/package-lock.json') }}" }
       # 13 Dec 2026, 1:22 pm ET: the day's one scheduled run died here in a second, on a 403 from a package mirror that has nothing
       # to do with the crawl (apt update failed). Three tries, half a minute apart.
-      - if: env.OWED != '0'
+      - if: env.STAND_DOWN != '1'
         run: for i in 1 2 3; do npx playwright install --with-deps chromium && exit 0; echo "browser install failed (try $i)"; sleep 30; done; exit 1
       # The hourly slices skip the test suite; the daily and weekly runs keep it.
       - if: env.HOURLY != '1'
         run: npm test
       - name: Library crawl
-        if: env.OWED != '0'
+        if: env.STAND_DOWN != '1'
         env:
           CRAWL_ENDPOINT: https://slug.global/api/public/ingest-crawl
           CRAWL_SECRET: ${{ secrets.CRAWL_SECRET }}
@@ -114,9 +117,9 @@ jobs:
           fi
           npm run library
       - name: Note when this hourly check ran
-        if: env.HOURLY == '1' && env.OWED != '0' && success()
+        if: env.HOURLY == '1' && env.STAND_DOWN != '1' && success()
         run: mkdir -p .slice-clock && echo "$SLICE_NOW" > .slice-clock/last
-      - if: env.HOURLY == '1' && env.OWED != '0' && success()
+      - if: env.HOURLY == '1' && env.STAND_DOWN != '1' && success()
         uses: actions/cache/save@v4
         with: { path: crawler/.slice-clock, key: "library-slice-clock-${{ github.run_id }}" }
       - if: always()
