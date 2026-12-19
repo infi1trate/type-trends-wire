@@ -534,30 +534,52 @@ export const titleWithoutHosts = (t: string) => t.replace(/https?:\/\/\S+/giu, "
 /** A title in title case says nothing about where names end (every word is capitalised). */
 export const titleCase = (t: string) => { const ws = t.split(/\s+/).filter(w => /^\p{L}{4,}/u.test(w)); return ws.length >= 3 && ws.filter(w => /^\p{Lu}/u.test(w)).length / ws.length >= 0.7; };
 const CAP_WORD = /^\s+(\p{Lu}[\p{L}\p{N}&'’-]*)/u, CAP_BEFORE = /[\p{L}\p{N},;)'’]\s+(\p{Lu}[\p{L}\p{N}&'’-]*)\s+$/u; // a capitalised word that does not open the sentence
-/** Each place a name stands in a text: alone, or as part of a longer capitalised name (with that name). */
+/** Each place a name stands in a text: alone, or as part of a longer capitalised name (with that name).
+ *  19 Dec 2026 · a pattern that is already global, case-blind and unicode (every brand name's is: `boundAll`) is run as it is, from
+ *  the start, instead of being compiled again for every text: the news check compiled one pattern per brand per item. */
 export function nameUses(re: RegExp, text: string): { longer: string | null }[] {
   const out: { longer: string | null }[] = [];
-  for (const m of text.matchAll(new RegExp(re.source, "giu"))) {
-    const i = m.index ?? 0, end = i + m[0].length, next = CAP_WORD.exec(text.slice(end)), prevText = text.slice(0, i);
+  const g = re.global && re.ignoreCase && re.unicode && !re.sticky ? re : new RegExp(re.source, "giu");
+  g.lastIndex = 0;
+  for (let m: RegExpExecArray | null; (m = g.exec(text)); ) {
+    if (m[0] === "") { g.lastIndex++; continue; } // cannot happen for a name; never loop on an empty match
+    const i = m.index, end = i + m[0].length, next = CAP_WORD.exec(text.slice(end)), prevText = text.slice(0, i);
     const prev = CAP_BEFORE.exec(prevText);
     out.push({ longer: next ? `${m[0]} ${next[1]}` : prev ? `${prev[1]} ${m[0]}` : null });
   }
+  g.lastIndex = 0;
   return out;
+}
+type NewsText = { t: string; ex: string; tc: boolean; both: string };
+const newsText = (title: string, excerpt: string | null): NewsText => { const t = titleWithoutHosts(title); return { t, ex: excerpt ? titleWithoutHosts(excerpt) : "", tc: titleCase(t), both: `${title}\n${excerpt ?? ""}` }; };
+/** Whether one tracked brand is named in an item: its domain or an alias in the title or excerpt, or its name in the title. */
+function brandNamed(b: NewsMatcher["brands"][number], x: NewsText): boolean {
+  if (b.domainRe.test(x.both) || b.aliases.some(r => r.test(x.both))) return true;
+  return b.names.some(r => {
+    const inTitle = nameUses(r, x.t);
+    if (!inTitle.length) return false;
+    // Title case hides where a name ends: the excerpt decides when it names the brand; otherwise the title is taken at its word.
+    const uses = x.tc ? (nameUses(r, x.ex).length ? nameUses(r, x.ex) : inTitle.map(() => ({ longer: null }))) : inTitle;
+    return uses.some(u => u.longer == null);
+  });
 }
 /** Brands and signals an item names: names in the title (by name; hosts removed), aliases and domains in the title or excerpt. */
 export function newsMatches(m: NewsMatcher, title: string, excerpt: string | null = null) {
-  const t = titleWithoutHosts(title), ex = excerpt ? titleWithoutHosts(excerpt) : "", tc = titleCase(t), both = `${title}\n${excerpt ?? ""}`;
-  const named = (b: NewsMatcher["brands"][number]) => {
-    if (b.domainRe.test(both) || b.aliases.some(r => r.test(both))) return true;
-    return b.names.some(r => {
-      const inTitle = nameUses(r, t);
-      if (!inTitle.length) return false;
-      // Title case hides where a name ends: the excerpt decides when it names the brand; otherwise the title is taken at its word.
-      const uses = tc ? (nameUses(r, ex).length ? nameUses(r, ex) : inTitle.map(() => ({ longer: null }))) : inTitle;
-      return uses.some(u => u.longer == null);
-    });
-  };
-  return { domains: m.brands.filter(named).map(b => b.domain).sort(), signals: m.signals.filter(s => s.re.test(t)).map(s => s.key).sort() };
+  const x = newsText(title, excerpt);
+  return { domains: m.brands.filter(b => brandNamed(b, x)).map(b => b.domain).sort(), signals: m.signals.filter(s => s.re.test(x.t)).map(s => s.key).sort() };
+}
+const brandsByDomain = new WeakMap<NewsMatcher, Map<string, NewsMatcher["brands"]>>();
+/** Whether an item names ONE tracked brand: the test `newsMatches` makes for every brand, made for this brand only (the same answer as
+ *  `newsMatches(m, title, excerpt).domains.includes(domain)`).
+ *  19 Dec 2026 · the quiet-changes check asked `newsMatches` (every brand: 747) for each item read in four weeks, once per change it
+ *  checked, to learn whether one brand was named. After a full crawl that was 16 s of a build that has 21 s. */
+export function newsNames(m: NewsMatcher, domain: string, title: string, excerpt: string | null = null): boolean {
+  let by = brandsByDomain.get(m);
+  if (!by) { by = new Map(); for (const b of m.brands) { const l = by.get(b.domain); if (l) l.push(b); else by.set(b.domain, [b]); } brandsByDomain.set(m, by); }
+  const bs = by.get(domain);
+  if (!bs) return false;
+  const x = newsText(title, excerpt);
+  return bs.some(b => brandNamed(b, x));
 }
 /** The longer capitalised name an item uses instead of the tracked brand's name ("Mother Design"), for the retirement note; else null. */
 export function longerNameOf(m: NewsMatcher, domain: string, title: string, excerpt: string | null, name?: string | null): string | null {

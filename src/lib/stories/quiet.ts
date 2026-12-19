@@ -27,7 +27,7 @@ import { isShowcaseSector } from "../carousel";
 import { betweenDays, dayText, storySectorName as sectorName, shortDay } from "../labels";
 import { brandPath } from "../ia";
 import type { EventRow } from "../agency/changes";
-import { moveCandidate, newsMatches, type NewsMatcher, type WireIn } from "./candidates";
+import { moveCandidate, newsNames, type NewsMatcher, type WireIn } from "./candidates";
 import { isOutletItem } from "../wire-sources";
 import { colourName } from "../colour-names";
 import type { Candidate, Fact } from "./types";
@@ -103,7 +103,8 @@ export function mentionCheck(m: NewsMatcher, wire: readonly WireIn[], domain: st
   const t = Date.parse(at), from = new Date(t - QUIET_WINDOW_DAYS * DAY).toISOString(), to = new Date(Math.min(Date.parse(now), t + QUIET_WINDOW_DAYS * DAY)).toISOString();
   const inside = wire.filter(w => w.published_at >= from && w.published_at <= to);
   // Every item we read is searched for a mention (a social post naming the brand still counts as a mention); only publications count as outlets.
-  const mention = inside.filter(w => newsMatches(m, w.title, w.excerpt).domains.includes(domain)).sort((a, b) => a.published_at.localeCompare(b.published_at))[0] ?? null;
+  // 19 Dec 2026 · asked of this brand only (`newsNames`), not of every tracked brand for every item.
+  const mention = inside.filter(w => newsNames(m, domain, w.title, w.excerpt)).sort((a, b) => a.published_at.localeCompare(b.published_at))[0] ?? null;
   const outletNames = [...new Set(inside.filter(isOutletItem).map(w => w.source))].sort((a, b) => a.localeCompare(b));
   return { outlets: outletNames.length, outletNames, from, to, mention };
 }
