@@ -55,7 +55,7 @@ describe("N1 · every call through the endpoint is logged", () => {
   const mk = () => {
     const logs: LogRow[] = [], calls: string[] = [];
     const d: DeskDeps = {
-      authorize: async r => r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => Date.parse("2026-11-21T12:00:00Z"),
+      authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => Date.parse("2026-11-21T12:00:00Z"),
       store: {
         log: async r => { logs.push(r); }, exists: async id => id === "move:1",
         insertEdit: async e => { calls.push(`edit:${e.action}`); return { id: 77, at: "2026-11-21T12:00:00Z", ...e } as never; },
@@ -65,7 +65,7 @@ describe("N1 · every call through the endpoint is logged", () => {
     };
     return { d, logs, calls };
   };
-  const post = (body: unknown, auth = "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const post = (body: unknown, auth = !!body && typeof body === "object" && (body as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: typeof body === "string" ? body : JSON.stringify(body) });
   it("an unauthenticated call is not logged; an authenticated call without an actor is refused and logged", async () => {
     const { d, logs } = mk();
     expect((await handleDesk(post({ actor: "owner", action: "queue" }, "Bearer bad"), d)).status).toBe(401);

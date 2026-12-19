@@ -10,7 +10,7 @@ vi.mock("@/integrations/supabase/client.server", () => {
 import { sha256Hex, handleCrawlIngest } from "../crawl-ingest.server";
 import { authenticateQueueCaller } from "../crawl-requests.server";
 import { authenticateStaff } from "../staff-auth.server";
-import { createFailGate, handleDesk, type DeskDeps } from "./desk.server";
+import { createFailGate, handleDesk, OWNER_NEEDS_PASSWORD, type DeskDeps } from "./desk.server";
 
 const prodLike = async (r: Request) => (await authenticateQueueCaller(r)) || ((await authenticateStaff(r)) ? "owner" as const : false);
 function deps() {
@@ -39,6 +39,18 @@ describe("staff password on the desk", () => {
     await setup(); const { d, logs } = deps();
     expect((await handleDesk(post({ actor: "standards", action: "queue" }, CRAWLER), d)).status).toBe(200);
     expect(logs.at(-1)?.actor).toBe("standards");
+  });
+  it("the crawler secret cannot write as the owner: a read passes, a write is refused and logged, the staff password runs it", async () => {
+    await setup(); const { d, logs } = deps();
+    expect((await handleDesk(post({ actor: "owner", action: "queue" }, CRAWLER), d)).status).toBe(200);
+    for (const body of [{ action: "kill", id: "move:1", reason: "duplicate" }, { action: "restore", id: "move:1" }, { action: "safe_mode", on: false, confirm: "owner confirms safe_mode" }]) {
+      const res = await handleDesk(post({ actor: "owner", ...body }, CRAWLER), d);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: "refused", reason: OWNER_NEEDS_PASSWORD });
+      expect(logs.at(-1)).toMatchObject({ actor: "owner", action: body.action, decision: "refused" });
+    }
+    expect((await handleDesk(post({ actor: "owner", action: "kill", id: "move:1", reason: "duplicate" }, STAFF), d)).status).toBe(201);
+    expect((await handleDesk(post({ actor: "standards", action: "kill", id: "move:1", reason: "duplicate" }, CRAWLER), d)).status).not.toBe(401);
   });
   it("a wrong value is 401 and the ninth wrong try in ten minutes is 429", async () => {
     await setup(); const { d } = deps();

@@ -172,14 +172,14 @@ describe("A5 · a published story is checked against what it was published with"
 const mk = (o: { draft?: string; candidate?: string } = {}) => {
   const logs: LogRow[] = [], calls: Record<string, unknown[]> = {};
   const rec = (k: string) => async (r: unknown) => { (calls[k] ??= []).push(r); return k === "audience" ? { id: 9, replaces: null } : k === "sourceNote" ? { id: 3 } : { status: (r as { status: string }).status }; };
-  const d: DeskDeps = { authorize: async () => true, allow: () => true, now: () => NOW,
+  const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : true, allow: () => true, now: () => NOW,
     store: { log: async r => { logs.push(r); }, exists: async () => true, queue: async () => ({}), insertEdit: async e => ({ id: 1, at: "x", ...e }) as never, capReached: async () => false,
       draftStatus: async r => { const prob = pub.draftMoveProblem((o.draft ?? "draft") as pub.DraftStatus, r.status as pub.DraftStatus); return prob ? { refused: prob } : rec("draftStatus")(r) as never; },
       audience: rec("audience") as never, sourceNote: rec("sourceNote") as never,
       candidateStatus: async r => { const prob = sc.candidateMoveProblem((o.candidate ?? "proposed") as sc.CandidateStatus, r.status as sc.CandidateStatus, r.actor); return prob ? { refused: prob } : rec("candidateStatus")(r) as never; } } };
   return { d, logs, calls };
 };
-const post = (body: unknown) => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer k" }, body: JSON.stringify(body) });
+const post = (body: unknown) => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: !!body && typeof body === "object" && (body as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer k" }, body: JSON.stringify(body) });
 describe("B · the publisher's and scout's door actions", () => {
   it("draft_status needs the owner and the phrase, and follows draft → approved → posted, or declined", async () => {
     expect((await handleDesk(post({ actor: "publisher", action: "draft_status", draft: 1, status: "approved" }), mk().d)).status).toBe(403);

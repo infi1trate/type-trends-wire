@@ -138,9 +138,9 @@ describe("approve and roll back", () => {
   });
   it("the desk writes one status row only behind the editor key, and refuses what the gate refuses", async () => {
     const rows: unknown[] = [];
-    const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => 0,
+    const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => 0,
       store: { exists: async () => false, insertEdit: async () => { throw new Error("no"); }, queue: async () => [], living: { records: async () => [base0, proposed], insertStatus: async r => { rows.push(r); } } } };
-    const post = (body: unknown, auth = "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
+    const post = (body: unknown, auth = (withActor(body) as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
     expect((await handleDesk(post({ action: "living_approve", edition: 1 }, "Bearer bad"), d)).status).toBe(401);
     expect(rows).toHaveLength(0);
     expect((await handleDesk(post({ action: "living_rollback", edition: 1 }), d)).status).toBe(409);

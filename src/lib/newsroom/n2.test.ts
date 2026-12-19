@@ -147,13 +147,13 @@ describe("the review pass", () => {
 describe("the door: hold, note, proposal status and the release rule", () => {
   const mk = (h: { state: string; pending: boolean; heldBy: string | null; standardsPassed: boolean }) => {
     const logs: LogRow[] = [], edits: { action: string; payload: unknown }[] = [];
-    const d: DeskDeps = { authorize: async () => true, allow: () => true, now: () => Date.parse("2026-11-22T12:00:00Z"),
+    const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : true, allow: () => true, now: () => Date.parse("2026-11-22T12:00:00Z"),
       store: { log: async r => { logs.push(r); }, exists: async () => true, queue: async () => ({}), holdOf: async () => h,
         insertEdit: async e => { edits.push(e); return { id: 5, at: "2026-11-22T12:00:00Z", ...e } as never; },
         note: async r => ({ id: 1, ...r }), proposalStatus: async r => r.status, capReached: async () => false } };
     return { d, logs, edits };
   };
-  const post = (body: unknown) => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer k" }, body: JSON.stringify(body) });
+  const post = (body: unknown) => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: !!body && typeof body === "object" && (body as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer k" }, body: JSON.stringify(body) });
   const published = { state: "published", pending: false, heldBy: null, standardsPassed: true };
   it("hold ships alone, writes a marked hold edit and logs its reason", async () => {
     const { d, logs, edits } = mk(published);

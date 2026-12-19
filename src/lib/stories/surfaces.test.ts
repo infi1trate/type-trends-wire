@@ -108,11 +108,11 @@ describe("Live and related from stored stories", () => {
 describe("desk endpoint", () => {
   const deps = (o: Partial<DeskDeps> = {}) => {
     const edits: unknown[] = [];
-    const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => NOW,
+    const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => NOW,
       store: { exists: async id => id === "move:1", insertEdit: async e => { edits.push(e); return { id: edits.length, at: new Date(NOW).toISOString(), ...e }; }, queue: async () => ({ ok: "queue" }) }, ...o };
     return { d, edits };
   };
-  const post = (body: unknown, auth = "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
+  const post = (body: unknown, auth = (withActor(body) as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
   it("401 without the key, before reading the body", async () => {
     const { d, edits } = deps();
     expect((await handleDesk(new Request("https://site.test/api/public/desk", { method: "POST", body: "{}" }), d)).status).toBe(401);

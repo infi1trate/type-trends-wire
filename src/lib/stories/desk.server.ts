@@ -105,6 +105,8 @@ const subjectOf = (b: DeskBody): string | null =>
     : b.action === "review" ? `${b.run}:${b.page}@${b.width}` : b.action === "queue_add" ? (b.key ?? b.title) : b.action === "queue_move" || b.action === "gate_result" ? `item:${b.item}` : b.action === "job_hold" || b.action === "job_release" ? `job:${b.job}`
     : b.action === "draft_status" ? `draft:${b.draft}` : b.action === "audience" ? b.week : b.action === "source_note" ? `source:${b.source}` : b.action === "dossier" ? `signal:${b.signal}` : b.action === "candidate_status" ? `candidate:${b.candidate}` : b.action === "art_remove" ? `art:${b.source}:${b.source_id}` : b.action === "icon_remove" ? `app:${b.app_id}` : null;
 
+/** Why a call that names the owner under the crawler key is refused (reads excepted). */
+export const OWNER_NEEDS_PASSWORD = "This call names the owner but came with the crawler key; the owner's actions need the staff password.";
 /**
  * N1 · THE DOOR. Every authenticated call is logged in the desk log (allowed, proposed, refused or failed) with its actor, level,
  * subject, decision and reason; unauthenticated and rate-limited calls are answered before the body is read and are not logged (they
@@ -127,6 +129,12 @@ export async function handleDesk(request: Request, deps?: DeskDeps): Promise<Res
     return refuse(d, 413, typeof o["actor"] === "string" ? String(o["actor"]).slice(0, 40) : "unknown", typeof o["action"] === "string" ? String(o["action"]).slice(0, 40) : "unknown", "The body is larger than the desk accepts.", { error: "body_too_large" });
   }
   const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  // The owner is the staff password's holder. The crawler key may name the owner on a read (the staff pages do); anything that writes is refused.
+  if (auth !== "owner" && obj["actor"] === "owner") {
+    const { actionDef } = await import("../newsroom/register");
+    const action = typeof obj["action"] === "string" ? String(obj["action"]).slice(0, 40) : "unknown", def = actionDef(action);
+    if (def && !def.read) return refuse(d, 403, "owner", action, OWNER_NEEDS_PASSWORD, { error: "refused", level: def.level, reason: OWNER_NEEDS_PASSWORD });
+  }
   // The staff password is the owner's: force the actor whatever the body names.
   const r = await doorCall(d, auth === "owner" ? { ...obj, actor: "owner" } : obj);
   return j(r.status, r.body);

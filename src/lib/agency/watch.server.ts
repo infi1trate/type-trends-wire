@@ -18,7 +18,8 @@ export interface WatchStore {
   activeDomains(domains: string[]): Promise<Set<string>>;
   /** Which of these trait keys exist in the latest forecast. */
   traitKeys(keys: string[]): Promise<Set<string>>;
-  queueRenders(domains: string[]): Promise<void>;
+  /** The domains in the queue afterwards (an older store that answers nothing is read as all of them). */
+  queueRenders(domains: string[]): Promise<string[] | void>;
 }
 export type WatchDeps = { store: WatchStore; allow: (ip: string) => boolean; now: () => Date; rand?: RandomBytes; load: (w: WatchPublic, now: Date) => Promise<WatchRows> };
 export type Fail = { ok: false; error: "not_found" | "rate_limited" | "invalid"; message: string };
@@ -56,8 +57,8 @@ export async function createWatch(input: unknown, ip: string, d: WatchDeps) {
   const at = d.now().toISOString();
   const rec: WatchRecord = { id, ...r.state, feed_token: feed, created_at: at, updated_at: at, edit_token_sha256: await sha256Hex(edit), last_viewed_at: null };
   await d.store.insert(rec);
-  if (r.queued.length) await d.store.queueRenders(r.queued);
-  return { ok: true as const, id, edit_token: edit, ...links(id, feed, edit), watch: toPublic(rec), classified: r.classified, queued: r.queued };
+  const queued = r.queued.length ? (await d.store.queueRenders(r.queued)) ?? r.queued : r.queued;
+  return { ok: true as const, id, edit_token: edit, ...links(id, feed, edit), watch: toPublic(rec), classified: r.classified, queued };
 }
 
 export async function editWatch(input: { id: unknown; token: unknown; op: unknown }, ip: string, d: WatchDeps) {
@@ -79,8 +80,8 @@ export async function editWatch(input: { id: unknown; token: unknown; op: unknow
   if (r.error) return { ...invalid(EDIT_MESSAGES[r.error]), classified: r.classified };
   const next = await d.store.update(rec.id, { ...r.state, updated_at: at });
   if (!next) return NOT_FOUND;
-  if (r.queued.length) await d.store.queueRenders(r.queued);
-  return { ok: true as const, watch: toPublic(next), feed_url: `${SITE_URL}${feedPath(next.feed_token)}`, classified: r.classified, queued: r.queued };
+  const queued = r.queued.length ? (await d.store.queueRenders(r.queued)) ?? r.queued : r.queued;
+  return { ok: true as const, watch: toPublic(next), feed_url: `${SITE_URL}${feedPath(next.feed_token)}`, classified: r.classified, queued };
 }
 
 export async function checkEdit(input: { id: unknown; token: unknown }, ip: string, d: WatchDeps) {
@@ -159,11 +160,26 @@ export function adminWatchStore(): WatchStore {
   };
 }
 /** Existing LITE render queue: one pending row per homepage URL (duplicates ignored). */
-export async function queueRenders(domains: string[]) {
-  if (!domains.length) return;
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const r = await supabaseAdmin.from("crawl_requests").upsert(domains.slice(0, 25).map(d => ({ url: `https://${d}/`, domain: d, status: "pending" })), { onConflict: "url", ignoreDuplicates: true });
-  if (r.error) throw r.error;
+/**
+ * Adds homepages to the render queue and returns the domains that are in it afterwards. A homepage that is not already queued is
+ * added only under the public queue caps (`publicQueueAllowed`, fail closed), so visitors cannot fill the crawler's queue.
+ */
+export async function queueRenders(domains: string[]): Promise<string[]> {
+  if (!domains.length) return [];
+  const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
+  const { publicQueueAllowed } = await import("../crawl-requests");
+  const rows = domains.slice(0, 25).map(d => ({ url: `https://${d}/`, domain: d, status: "pending" as const }));
+  const existing = await db.from("crawl_requests").select("url").in("url", rows.map(r => r.url));
+  if (existing.error) throw existing.error;
+  const have = new Set((existing.data ?? []).map(r => r.url)), fresh = rows.filter(r => !have.has(r.url));
+  if (fresh.length) {
+    const since = new Date(Date.now() - 864e5).toISOString();
+    const [pending, recent] = await Promise.all([db.from("crawl_requests").select("url", { count: "exact", head: true }).eq("status", "pending"), db.from("crawl_requests").select("url", { count: "exact", head: true }).gte("requested_at", since)]);
+    if (pending.error || recent.error || !publicQueueAllowed(pending.count, recent.count)) return rows.filter(r => have.has(r.url)).map(r => r.domain);
+    const r = await db.from("crawl_requests").upsert(fresh, { onConflict: "url", ignoreDuplicates: true });
+    if (r.error) throw r.error;
+  }
+  return rows.map(r => r.domain);
 }
 
 const editLimiter = createRateLimiter(WATCH_LIMITS.editsPerHour, WATCH_WINDOW_MS);

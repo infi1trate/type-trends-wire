@@ -44,8 +44,8 @@ describe("U4 · pitch request", () => {
 });
 
 describe("U4 · the desk endpoint takes pitches only with the editor key", () => {
-  const post = (body: unknown, auth = "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
-  const deps = () => { const got: unknown[] = []; const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => 0,
+  const post = (body: unknown, auth = (withActor(body) as { actor?: unknown }).actor === "owner" ? "Bearer staff" : "Bearer good") => new Request("https://site.test/api/public/desk", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(withActor(body)) });
+  const deps = () => { const got: unknown[] = []; const d: DeskDeps = { authorize: async r => r.headers.get("authorization") === "Bearer staff" ? "owner" as const : r.headers.get("authorization") === "Bearer good", allow: () => true, now: () => 0,
     store: { exists: async () => false, insertEdit: async () => { throw new Error("a pitch never edits a story"); }, queue: async () => ({}), pitch: async p => (got.push(p), { pitch: { id: 1, ...p }, verdict: null }) } }; return { d, got }; };
   const body = { action: "pitch", kind: "brand", ref: "netlify.com", facts: [], note: "Look again" };
   it("401 without the key; nothing stored", async () => {

@@ -60,6 +60,7 @@ export const requestRender = createServerFn({ method: "POST" }).inputValidator(z
   const domains = [...new Set(data.domains.map(normDomain).filter((d): d is string => !!d))];
   const active = await deps.store.activeDomains(domains);
   const queued = domains.filter(d => !active.has(d));
-  await m.queueRenders(queued);
-  return { ok: true as const, queued };
+  const done = await m.queueRenders(queued);
+  if (queued.length && !done.length) return { ok: false as const, message: (await import("./crawl-requests")).PUBLIC_QUEUE_FULL };
+  return { ok: true as const, queued: done };
 });
