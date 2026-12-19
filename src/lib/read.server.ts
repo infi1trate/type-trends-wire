@@ -45,24 +45,33 @@ export const siteTraitIndex = stored("site-index", async (): Promise<PatternSite
 const CROP_COLS = "domain,section,viewport,captured_at,first_seen_at,last_seen_at,path,width,height,bytes,hash";
 /** Rows per crop page, and pages out at once (the host sends six requests at a time). */
 export const CROP_PAGE = 1000, CROP_PAGES_AT_ONCE = 6;
-/** Roadmap 3 turn 4 · every crop row in id order: the first page also asks for the count, so the other pages are known and go side by
- *  side (until 17 Dec 2026: 500 rows a page, 13 pages one after another, about 1.2 to 3.3 s). Throws on a failed page. If the count is
- *  missing, or rows arrived while reading (a full last page), the rest is read page after page as before. */
+/** No more blocks than this in one read (two million ids): a runaway id is refused quietly rather than asked for in thousands of requests. */
+export const CROP_BLOCKS_MAX = 2000;
+/** Every crop row in id order, read by blocks of ids: one request for the newest id, then one request per 1,000 ids (`id >= a and
+ *  id < a + 1000`), side by side. A block of 1,000 ids cannot hold more than 1,000 rows, so no block is cut short.
+ *
+ *  Sat 19 Dec 2026 · why not `offset`: the table's read policy calls a function for every row the database walks (`NOT
+ *  crop_opted_out(domain)`, about 12 µs a row), and a page at offset 6,000 walks 7,000 rows to return 1,000. Seven offset pages walked
+ *  about 31,000 rows for 6,907 crops (84 ms for the last page, measured as the public role); the count asked on the first page walked
+ *  them all once more. A block walks only its own rows (14 ms). The work now grows with the rows, not with rows × pages.
+ *
+ *  Rows that arrive while reading (ids above the newest id seen) are left for the next read. Throws on a failed request. */
 export async function cropRows(db: ReturnType<typeof supabaseAnon>, o: { desktop?: boolean } = {}): Promise<CropRow[]> {
-  const page = async (from: number, count: boolean) => {
-    const sel = count ? db.from("site_crops").select(CROP_COLS, { count: "exact" }) : db.from("site_crops").select(CROP_COLS);
-    const { data, error, count: total } = await (o.desktop ? sel.eq("viewport", "desktop") : sel).order("id").range(from, from + CROP_PAGE - 1);
+  const top = await db.from("site_crops").select("id").order("id", { ascending: false }).limit(1);
+  if (top.error) throw top.error;
+  const first = (top.data ?? [])[0] as { id?: number | string } | undefined;
+  if (!first) return [];
+  const max = Number(first.id);
+  if (!Number.isSafeInteger(max) || max < 0) throw new Error("site_crops: the newest id is not a whole number");
+  const starts = Array.from({ length: Math.min(CROP_BLOCKS_MAX, Math.floor(max / CROP_PAGE) + 1) }, (_, k) => k * CROP_PAGE);
+  const { bounded } = await import("./stories/load-plan");
+  const blocks = await bounded(starts, CROP_PAGES_AT_ONCE, async from => {
+    const sel = db.from("site_crops").select(CROP_COLS).gte("id", from).lt("id", from + CROP_PAGE);
+    const { data, error } = await (o.desktop ? sel.eq("viewport", "desktop") : sel).order("id").limit(CROP_PAGE);
     if (error) throw error;
-    return { rows: (data ?? []) as unknown as CropRow[], total: typeof total === "number" ? total : null };
-  };
-  const first = await page(0, true), out = [...first.rows];
-  if (first.rows.length < CROP_PAGE) return out;
-  const { bounded } = await import("./stories/load-plan"), { knownPages } = await import("./integrity.server");
-  const rest = first.total == null ? [] : await bounded(knownPages(first.total).slice(1), CROP_PAGES_AT_ONCE, f => page(f, false));
-  for (const r of rest) out.push(...r.rows);
-  const last = rest.length ? rest.at(-1)!.rows.length : first.rows.length;
-  if (last === CROP_PAGE && out.length === (rest.length + 1) * CROP_PAGE) for (let from = out.length; from < 200_000; from += CROP_PAGE) { const r = await page(from, false); out.push(...r.rows); if (r.rows.length < CROP_PAGE) break; }
-  return out;
+    return (data ?? []) as unknown as CropRow[];
+  });
+  return blocks.flat();
 }
 /** Every visible section crop (opted-out sites are hidden by policy). Zero rows until the crawler sends crops. One read per server for
  *  ten minutes: the collections, the gallery, the studies' input and the editions all take these rows. */
