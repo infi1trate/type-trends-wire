@@ -88,7 +88,7 @@ export async function runDeskJobs(deadline: number): Promise<Record<string, stri
       await outcome(job, r.failed, mark.called, r.why);
     };
     await weekly("proposal", 25_000, async mark => { const p = await (await import("./datadesk.server")).runProposal(db, { mark }); return { failed: p.why === "call failed" || (!p.ran && !p.why.startsWith("already")), why: p.why }; });
-    await daily("health", 15_000, async () => { const h = await withRun("health", async () => (await import("./engineering.server")).runHealth(db, { write: true, force: true }), x => ({ ok: !x.errors.length, note: x.why || x.errors[0] || "ok" })); return { failed: h.errors.length > 0, why: h.why || (h.errors[0] ?? "ok") }; });
+    await daily("health", 15_000, async () => { const h = await withRun("health", async () => (await import("./engineering.server")).runHealth(db, { write: true, force: true }), x => ({ ok: !x.errors.length, note: x.why || x.errors[0] || "ok", detail: { ms: x.facts["ms"] ?? null, found: x.found.length, filed: x.filed.length, declined: x.declined.length } })); return { failed: h.errors.length > 0, why: h.why || (h.errors[0] ?? "ok") }; });
     // N5 · the publisher (Mondays, after the Digest's week closes): the package check on the newest issue, then the drafts call only
     // after that issue's check passed (a later job may make it); the scout's candidates call (Mondays, once a week).
     if (monday && left() > 20_000 && await begin("package", weekAgo)) {

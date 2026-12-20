@@ -126,7 +126,15 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
     }
     const since = new Date(now - e.HEALTH_DAYS * 864e5).toISOString(), day = new Date(now - 864e5).toISOString();
     const { pagedRows } = await import("../paged");
-    const [ing, hist, crawl, fc, calls, usage, st, sy, dg, rv] = await Promise.all([
+    // 20 Dec 2026 · the run takes about 80 s when it gets through and is given 15: four of five tries were cut off at the pass end.
+    // Its parts are timed (`facts.ms`, kept on the job's finish row), and the job rows and the site's own health facts are read
+    // beside the other inputs instead of after them.
+    const t0 = Date.now(), ms: Record<string, number> = {};
+    const timed = async <T,>(k: string, p: Promise<T>): Promise<T> => { const s0 = Date.now(); try { return await p; } finally { ms[k] = Date.now() - s0; } };
+    const runRowsP = timed("runs", import("../jobs/runs.server").then(m => m.loadRunRows(db, { days: e.HEALTH_DAYS, now })));
+    const payloadP = timed("payload", import("../health.server").then(m => m.healthPayload()).catch(() => null));
+    runRowsP.catch(() => {}); // read below; a failure there is this run's failure, never a stray rejection
+    const [ing, hist, crawl, fc, calls, usage, st, sy, dg, rv] = await timed("inputs", Promise.all([
       // W3d-c · 14 days of ingest runs passed 1,000 rows (1,051 on 23 Nov) and the data API cut the oldest off: read in pages.
       pagedRows((from, to) => db.from("ingest_runs").select("job,started_at,finished_at,ok,error:detail->>error").gte("started_at", since).order("started_at", { ascending: false }).order("id", { ascending: false }).range(from, to)),
       db.from("library_history_runs").select("kind,started_at,finished_at,ms").gte("started_at", since).order("started_at", { ascending: false }).limit(2000),
@@ -138,7 +146,7 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
       db.from("study_texts").select("failures").gte("created_at", day).limit(2000),
       db.from("digest_texts").select("passed").gte("created_at", day).limit(500),
       import("./design-review.server").then(m => m.loadReviews(db, { days: 30 })),
-    ]);
+    ]));
     for (const r of [ing, hist, crawl, fc, calls, usage, st, sy, dg]) if (r.error) throw new Error("health_inputs_read_failed");
     const found: Problem[] = [];
     const jobs = new Map<string, import("./engineering").JobRun[]>();
@@ -149,10 +157,10 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
     for (const [name, runs] of jobs) found.push(...e.jobProblems(name, runs, now));
     // N4c · the product's own run rows: a run that started and never finished, or one over three times its 14-day median.
     const jr = await import("../jobs/runs");
-    const runRows = jr.pairRuns(await (await import("../jobs/runs.server")).loadRunRows(db, { days: e.HEALTH_DAYS, now }), now);
+    const runRows = jr.pairRuns(await runRowsP, now);
     for (const job of Object.keys(jr.RUN_JOBS)) found.push(...jr.runProblems(job, runRows, e.HEALTH_PREFIX));
-    const { healthPayload } = await import("../health.server");
-    const h = await healthPayload().catch(() => null);
+    const h = await payloadP;
+    ms["reads"] = Date.now() - t0;
     found.push(...e.staleProblems(h?.jobs ?? []));
     found.push(...e.storedPageProblems(h?.stored_pages));
     const runs = (await import("./design-review")).runsOf(rv).filter(r => r.kind !== "test");
@@ -167,8 +175,10 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
     found.push(...e.historyProblem(nh ? { ms: nh.ms, started_at: nh.started_at } : null));
     out.found = found; out.ran = true;
     out.facts = { jobs: [...jobs.entries()].map(([name, rs]) => ({ name, runs: rs.length, newest: rs[0]?.started_at ?? null, newest_ok: rs[0]?.ok ?? null })), job_runs: runRows.length, review_run: newest?.run ?? null, desk_calls_24h: deskCalls.length, writer_calls_24h: (usage.data ?? []).filter(u => !deskUsage.has(u.id)).length, texts_24h: (st.data?.length ?? 0) + (sy.data?.length ?? 0) + (dg.data?.length ?? 0), history_ms: nh?.ms ?? null };
+    out.facts["ms"] = ms;
     out.why = `${found.length} problems found`;
     if (!o.write) return out;
+    const tDoor = Date.now();
     const { deskDoor } = await import("../stories/desk.server");
     const open = (await loadQueueItems(db)).filter(i => i.open && !i.test && i.desk === "engineering" && i.ikey?.startsWith(e.HEALTH_PREFIX));
     const r = e.reconcileHealth(open.map(i => ({ id: i.id, key: i.ikey })), found);
@@ -178,7 +188,9 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
       if (res.status < 300) out.filed.push({ key: p.key, item: b.item ?? null, existing: !!b.existing }); else out.errors.push(`${p.key}: ${res.status}`);
     }
     for (const id of r.close) { const res = await deskDoor("engineering", { action: "queue_move", item: id, to: "declined", reason: q.NO_LONGER_FOUND }); if (res.status < 300) out.declined.push(id); }
+    ms["door"] = Date.now() - tDoor; ms["door_calls"] = found.length + r.close.length;
     await deskDoor("engineering", { action: "data_run", run: "health", summary: `Health run: ${found.length} problems; ${out.filed.filter(f => !f.existing).length} filed, ${out.filed.filter(f => f.existing).length} already open, ${out.declined.length} no longer found.${h?.library ? ` Library: ${h.library.line}` : ""}`.slice(0, 600), counts: { found: found.length, filed: out.filed.filter(f => !f.existing).length, open: out.filed.filter(f => f.existing).length, declined: out.declined.length } });
+    ms["total"] = Date.now() - t0;
   } catch (err) { out.errors.push(err instanceof Error ? err.message.slice(0, 160) : "error"); }
   return out;
 }
