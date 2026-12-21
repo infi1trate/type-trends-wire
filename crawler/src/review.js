@@ -165,10 +165,18 @@ const OBSERVE = `(() => { window.__cls = 0; try {
   new PerformanceObserver(l => { for (const e of l.getEntries()) window.__lcp = e.startTime; }).observe({ type: "largest-contentful-paint", buffered: true });
   new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: "layout-shift", buffered: true });
 } catch {} })();`;
+// 21 Dec 2026: when the front page's top block reached the browser, in ms since the navigation began. The block carries a hidden
+// marker (data-front-took); it is in the document the moment its part of the stream arrives, before it is put in place. The site's
+// own clock stands still while its code runs, so its part times count only its waits: this is the time a reader waited.
+const TOP_ARRIVAL = `(() => { try {
+  const seen = () => { if (document.querySelector("[data-front-took]")) { window.__topAt = Math.round(performance.now()); return true; } return false; };
+  if (!seen()) { const o = new MutationObserver(() => { if (seen()) o.disconnect(); }); o.observe(document, { childList: true, subtree: true }); }
+} catch {} })();`;
 
 async function shoot(browser, base, p, width) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, ignoreHTTPSErrors: process.env.REVIEW_INSECURE === "1", userAgent: BROWSER_NAME });
   await ctx.addInitScript(OBSERVE);
+  await ctx.addInitScript(TOP_ARRIVAL);
   const page = await ctx.newPage();
   // The first few console error texts go to the run log only (the door's measures are counts): 1 Dec, the front page came up
   // without its stories on a fresh server four times in ten days and the count alone could not say which read had failed.
@@ -199,8 +207,9 @@ async function shoot(browser, base, p, width) {
     // 21 Dec 2026: the front page carries its server build's part times in a hidden marker (ms from the build's start to each
     // part's answer), so a cold load that lost a block says which read was last. Read as data: names and whole numbers only.
     const took = partTimes(await page.evaluate(() => { const e = document.querySelector("[data-front-took]"); return e ? e.getAttribute("data-front-took") : null; }).catch(() => null));
+    const topAt = await page.evaluate(() => window.__topAt).catch(() => null);
     const png = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
-    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge, said: consoleLines(said), took };
+    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge, said: consoleLines(said), took, topAt: Number.isInteger(topAt) && topAt >= 0 && topAt <= 600_000 ? topAt : null };
   } finally { await ctx.close().catch(() => null); }
 }
 /** A bare load of the page that reads only its first byte (request sent to first response byte), in a fresh context. */
@@ -268,7 +277,7 @@ async function main() {
         const body = { actor: s.actor, action: "review", run: s.run, kind: s.kind, page: p.page, path: p.path, width, ...(s.against && Number.isFinite(share) ? { against: s.against } : {}), measures: measuresOf(shot.m, { changed_share: share, instance_age_s: shot.instanceAge }), ...(webp ? { picture: webp.toString("base64") } : {}) };
         const line = `${p.page} ${width}: ${body.measures.height_px} px, ${body.measures.words} words, first byte ${body.measures.first_byte_ms ?? "?"} ms, largest paint ${body.measures.lcp_ms ?? "?"} ms, instance ${shot.instanceAge === null ? "age not sent" : `${shot.instanceAge} s old`}${Number.isFinite(share) ? `, ${(share * 100).toFixed(2)}% changed` : ""}`;
         for (const t of shot.said ?? []) console.log(`  console: ${t}`);
-        if (shot.took) console.log(`  server parts (ms): ${shot.took}`);
+        if (shot.took) console.log(`  server parts (ms): ${shot.took}${shot.topAt != null ? ` · top block reached the browser at ${shot.topAt} ms` : ""}`);
         if (s.dry) { console.log(`${line} (dry run, not sent)`); continue; }
         const res = await fetch(`${s.base}/api/public/desk`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) }).catch(e => ({ ok: false, status: 0, text: async () => String(e?.message ?? e) }));
         const text = await res.text();
