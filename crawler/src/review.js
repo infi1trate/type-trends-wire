@@ -66,6 +66,15 @@ export function changedShare(a, b, width, tolerance = PIXEL_TOLERANCE) {
   return (diff + (most - rows) * width) / (most * width);
 }
 /** Pure: the answering instance's age in whole seconds from a response's headers, or null when the site did not send one. */
+/** A page's part-times marker as one printable line ("stories 812 · signals 1203"), slowest last; null when absent or not that
+ *  shape. Only short lower-case names and whole numbers from 0 to ten minutes are kept, twenty at most. */
+export function partTimes(raw) {
+  if (typeof raw !== "string" || raw.length > 2000) return null;
+  let o; try { o = JSON.parse(raw); } catch { return null; }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  const parts = Object.entries(o).filter(([k, v]) => /^[a-z_]{1,20}$/.test(k) && Number.isInteger(v) && v >= 0 && v <= 600_000).slice(0, 20).sort((a, b) => a[1] - b[1]);
+  return parts.length ? parts.map(([k, v]) => `${k} ${v}`).join(" · ") : null;
+}
 export function instanceAgeOf(headers) {
   const v = headers && typeof headers === "object" ? headers["x-instance-age"] : undefined, n = typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
@@ -187,8 +196,11 @@ async function shoot(browser, base, p, width) {
     await page.waitForTimeout(500);
     await page.evaluate(hideLiveText).catch(() => 0);
     const m = await page.evaluate(measureDocument);
+    // 21 Dec 2026: the front page carries its server build's part times in a hidden marker (ms from the build's start to each
+    // part's answer), so a cold load that lost a block says which read was last. Read as data: names and whole numbers only.
+    const took = partTimes(await page.evaluate(() => { const e = document.querySelector("[data-front-took]"); return e ? e.getAttribute("data-front-took") : null; }).catch(() => null));
     const png = await page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
-    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge, said: consoleLines(said) };
+    return { m: { ...m, console_errors: consoleErrors, failed_requests: failed }, png, instanceAge, said: consoleLines(said), took };
   } finally { await ctx.close().catch(() => null); }
 }
 /** A bare load of the page that reads only its first byte (request sent to first response byte), in a fresh context. */
@@ -256,6 +268,7 @@ async function main() {
         const body = { actor: s.actor, action: "review", run: s.run, kind: s.kind, page: p.page, path: p.path, width, ...(s.against && Number.isFinite(share) ? { against: s.against } : {}), measures: measuresOf(shot.m, { changed_share: share, instance_age_s: shot.instanceAge }), ...(webp ? { picture: webp.toString("base64") } : {}) };
         const line = `${p.page} ${width}: ${body.measures.height_px} px, ${body.measures.words} words, first byte ${body.measures.first_byte_ms ?? "?"} ms, largest paint ${body.measures.lcp_ms ?? "?"} ms, instance ${shot.instanceAge === null ? "age not sent" : `${shot.instanceAge} s old`}${Number.isFinite(share) ? `, ${(share * 100).toFixed(2)}% changed` : ""}`;
         for (const t of shot.said ?? []) console.log(`  console: ${t}`);
+        if (shot.took) console.log(`  server parts (ms): ${shot.took}`);
         if (s.dry) { console.log(`${line} (dry run, not sent)`); continue; }
         const res = await fetch(`${s.base}/api/public/desk`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) }).catch(e => ({ ok: false, status: 0, text: async () => String(e?.message ?? e) }));
         const text = await res.text();

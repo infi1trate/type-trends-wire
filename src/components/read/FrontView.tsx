@@ -252,7 +252,8 @@ function useLowerTogether(sector: string, format: string) {
 function TopLater({ sector, format }: { sector: string; format: string }) {
   const { data: m } = useSuspenseQuery(frontTopQuery(sector, format));
   useLowerTogether(sector, format);
-  return <FrontBody m={m} slots={laterSlots(m)} />;
+  // 21 Dec 2026 · the server's part times for this page, for the page review's log only: hidden, never read by the page.
+  return <>{m.took ? <span hidden data-front-took={JSON.stringify(m.took)} /> : null}<FrontBody m={m} slots={laterSlots(m)} /></>;
 }
 
 function FrontFrame({ sector, children }: { sector: string; children: ReactNode }) {

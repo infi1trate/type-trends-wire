@@ -359,5 +359,7 @@ export function leadFigure(ev: LeadEvidence | null): LeadFigure | null {
 /** P1 · shell first: the lead, ticker and live column are critical; these parts stream in after the shell. */
 export const FRONT_REST_KEYS = ["chart", "launches", "strip", "collections", "editions", "dataStories", "archive"] as const;
 type RestKey = (typeof FRONT_REST_KEYS)[number];
-export type FrontTop = Omit<FrontModel, RestKey>;
+/** `took`: how long the server's build of this page took, by part (ms from the build's start to each part's answer; `wait` is this
+ *  read's own wait). A measure for the page review's log, never shown to a reader. */
+export type FrontTop = Omit<FrontModel, RestKey> & { took?: Record<string, number> | null };
 export type FrontRest = Pick<FrontModel, RestKey | "sections" | "format" | "sector" | "now" | "state">;

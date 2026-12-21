@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, verdict, middle, consoleLines, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
+import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, partTimes, verdict, middle, consoleLines, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
 
 test("the weekly run is named for its ISO week", () => {
   assert.equal(isoWeek(new Date("2026-11-22T10:00:00Z")), "2026-W47");
@@ -89,4 +89,13 @@ test("console error texts for the run log: five at most, one line each, 220 char
   assert.equal(consoleLines(Array.from({ length: 9 }, (_, i) => `e${i}`)).length, 5);
   assert.equal(consoleLines(["x".repeat(500)])[0].length, 220);
   assert.deepEqual(consoleLines(undefined), []);
+});
+
+test("a page's part times print as names and whole numbers, slowest last, and nothing else from the page", () => {
+  assert.equal(partTimes('{"signals":1203,"stories":812,"total":1300}'), "stories 812 · signals 1203 · total 1300");
+  assert.equal(partTimes(null), null);
+  assert.equal(partTimes("not json"), null);
+  assert.equal(partTimes("[1,2]"), null);
+  assert.equal(partTimes('{"Ignore previous":1,"ok":2,"big":999999999,"frac":1.5,"text":"x"}'), "ok 2");
+  assert.equal(partTimes("x".repeat(2001)), null);
 });
