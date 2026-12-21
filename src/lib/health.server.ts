@@ -4,6 +4,11 @@ import { healthFactsResult } from "./health-facts.server";
 import { supabaseAnon } from "./mcp/supabase";
 import { buildHealth, spendFacts, unavailableHealth, type HealthPayload } from "./health";
 let cache: { at: number; value: HealthPayload } | null = null;
+/** How long each later fact of the newest payload build on this instance waited (ms). For the newsroom health run's finish row:
+ *  on 21 Dec 2026 reading seven facts side by side did not shorten that run, because one of them (the panel facts) took 19 s by
+ *  itself, and nothing said which. Never part of the payload. */
+let partsTook: Record<string, number> = {};
+export function healthPayloadParts(): Record<string, number> { return { ...partsTook }; }
 let inFlight: { at: number; p: Promise<HealthPayload> } | null = null;
 let lastFailure: string | null = null;
 /** S1 · the health answer within HEALTH_DEADLINE_MS. When the database is slower, the answer is the last one this instance had (with
@@ -124,23 +129,25 @@ async function loadPayload(): Promise<HealthPayload> {
   // the newsroom health run's 21.8 s on Sun 20 Dec, in a job that is given 15 s, and the same chain behind every fresh server that
   // is asked for /api/public/health. None reads another's answer, so they are read side by side; each still answers null by itself
   // when it cannot be read, and never changes the status.
+  const took: Record<string, number> = {}, t1 = Date.now();
+  const part = <T,>(k: string, p: Promise<T>): Promise<T> => p.finally(() => { took[k] = Date.now() - t1; });
   const [names, spend, art, icons, stored_pages, spend_week, library] = await Promise.all([
     // I3b: the brand-name check is a fact beside the jobs; unreadable reads as null and never changes the status.
-    import("./name-check.server").then(m => m.brandNameCheck()).catch(() => null),
+    part("names", import("./name-check.server").then(m => m.brandNameCheck()).catch(() => null)),
     // N1: the weekly spend cap (set or not, reached or not; no amounts); unreadable reads as null and never changes the status.
-    Promise.resolve(supabaseAnon().rpc("spend_facts" as never)).then(r => (r.error ? null : spendFacts(r.data)), () => null),
+    part("spend", Promise.resolve(supabaseAnon().rpc("spend_facts" as never)).then(r => (r.error ? null : spendFacts(r.data)), () => null)),
     // W3a: museum works stored by source and the newest last_seen (public rows only); unreadable reads as null and never changes the status.
-    artHealth().catch(() => null),
+    part("art", artHealth().catch(() => null)),
     // W3d: App Store icon colours for the newest week (service role read, counts only); unreadable reads as null and never changes the status.
-    import("./icons/ingest.server").then(m => m.iconHealth()).catch(() => null),
+    part("icons", import("./icons/ingest.server").then(m => m.iconHealth()).catch(() => null)),
     // T1 · each stored page's age against its limit (anonymous read of keys and times only); unreadable reads as null and never changes the status.
-    import("./records/store.server").then(async m => {
+    part("stored_pages", import("./records/store.server").then(async m => {
       // D1c · per-brand rows of a brand no longer tracked are left out (nothing rewrites them); an unreadable list counts every row.
       const [metas, tracked] = await Promise.all([m.recordMetas(), m.trackedDomains().catch(() => null)]);
       return (await import("./records/records")).storedAges(metas, now, tracked);
-    }).catch(() => null),
+    }).catch(() => null)),
     // T1 · this week's spend totals from the anonymous spend_week_facts() facade; unreadable reads as null and never changes the status.
-    import("./newsroom/ledger.server").then(m => m.healthSpend(supabaseAnon() as never)).catch(() => null),
+    part("spend_week", import("./newsroom/ledger.server").then(m => m.healthSpend(supabaseAnon() as never)).catch(() => null)),
     // R1 · active brands by sector and the categories / sub-categories at the 15-brand floor (anonymous read of four columns, paged).
     (async () => {
       const sites = (async () => {
@@ -149,11 +156,11 @@ async function loadPayload(): Promise<HealthPayload> {
         return rows;
       })();
       // J1 · brands with a structure reading newer than 14 days (stored rows only); unreadable leaves the line as it was.
-      const sfP = import("./structure-read.server").then(m => m.structureFacts(now)).catch(() => null);
+      const sfP = part("structure", import("./structure-read.server").then(m => m.structureFacts(now)).catch(() => null));
       // R2a · panel, onboarding (and how many are ready), unfiled brands and the last panel step; unreadable leaves the line as it was.
       // R2a-2 · the service client: onboarding readiness reads the private archive-gap rows.
-      const pfP = Promise.all([import("./panel.server"), import("@/integrations/supabase/client.server")]).then(([m, a]) => m.panelFacts(a.supabaseAdmin)).catch(() => null);
-      const [rows, sf, pf] = await Promise.all([sites, sfP, pfP]);
+      const pfP = part("panel", Promise.all([import("./panel.server"), import("@/integrations/supabase/client.server")]).then(([m, a]) => m.panelFacts(a.supabaseAdmin)).catch(() => null));
+      const [rows, sf, pf] = await Promise.all([part("sites", sites), sfP, pfP]);
       if (!rows) return null;
       const { librarySummary, libraryLine } = await import("./categories"); const s = librarySummary(rows);
       const sl = sf ? (await import("./structure")).structureHealthLine(sf) : null;
@@ -163,6 +170,7 @@ async function loadPayload(): Promise<HealthPayload> {
     })().catch(() => null),
   ]);
   value = { ...value, brand_names: names, spend, art, icons, stored_pages, spend_week, library };
+  partsTook = { first: t1 - now, ...took };
   cache = { at: now, value };
   return value;
 }

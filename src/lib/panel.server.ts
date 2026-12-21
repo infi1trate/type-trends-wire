@@ -24,24 +24,48 @@ export async function loadSites(db: Admin): Promise<SiteRow[]> {
 }
 
 export type Waiting = { domain: string; sector: string; missing: string[] };
-/** Readiness of every onboarding brand, one brand at a time with bounded, paged reads. */
+/** How many onboarding brands are read at once (two small requests a brand). */
+export const READINESS_AT_ONCE = 8;
+/** How many captures' whole readings one request asks for (only each brand's newest live capture is read whole). */
+export const READINESS_READINGS_A_REQUEST = 60;
+/** Readiness of every onboarding brand.
+ *
+ *  21 Dec 2026 · it read one brand after another, and for each brand every home capture WITH its whole reading: 181 brands, 3,436
+ *  captures, 53 MB of JSON and about 19 s a time, on every fresh server asked for the health page (about 78 whole passes and 14,084
+ *  such requests in five days) and in the newsroom's health run, which is given 15 s and so was cut off most days. The rules need
+ *  three things only: each capture's source and time, an archive copy's quarter, and whether the NEWEST live capture reads clearly.
+ *  So each brand's captures are read without their readings (the quarter is asked for by path), eight brands at a time, and then
+ *  only each brand's newest live capture is read whole, sixty a request. Same rules (`readiness`, `wellRead`), same answer, same
+ *  order; held against the old body in panel-readiness-narrow.test.ts. A capture that vanished between the two reads counts as
+ *  not clearly read: never as ready. */
 export async function readinessReport(db: Admin, sites: readonly PanelSite[], now = new Date()): Promise<{ ready: Set<string>; waiting: Waiting[] }> {
   const ready = new Set<string>(), waiting: Waiting[] = [];
-  for (const s of sites.filter(onboarding)) {
+  const brands = sites.filter(onboarding);
+  const { bounded } = await import("./stories/load-plan");
+  type Cap = { id: number; source: string; captured_at: string; quarter: unknown };
+  const read = await bounded(brands, READINESS_AT_ONCE, async s => {
     const [snaps, gaps] = await Promise.all([
-      db.from("library_snapshots").select("source,captured_at,signals").eq("domain", s.domain).eq("page_type", "home").eq("viewport", "desktop").order("captured_at").range(0, 999),
+      db.from("library_snapshots").select("id,source,captured_at,quarter:signals->archive->quarter").eq("domain", s.domain).eq("page_type", "home").eq("viewport", "desktop").order("captured_at").range(0, 999),
       db.from("library_archive_gaps").select("quarter").eq("domain", s.domain).range(0, 199),
     ]);
     if (snaps.error || gaps.error) throw new Error("panel_readiness_read_failed");
-    const rows = (snaps.data ?? []) as { source: string; captured_at: string; signals: unknown }[];
-    const live = rows.filter(r => r.source === "live");
-    const archiveQuarters = new Set(rows.filter(r => r.source !== "live").map(r => {
-      const q = ((r.signals as { archive?: { quarter?: unknown } } | null)?.archive?.quarter);
-      return typeof q === "string" ? q : quarterOf(r.captured_at);
-    }));
-    const r = readiness({ liveHomeCaptures: live.map(x => x.captured_at), archiveQuarters, gapQuarters: new Set((gaps.data ?? []).map(g => g.quarter)), latestWellRead: !!live.at(-1) && wellRead(live.at(-1)!.signals) }, now);
+    return { rows: (snaps.data ?? []) as unknown as Cap[], gaps: (gaps.data ?? []).map(g => g.quarter) };
+  });
+  const newestLive = read.map(r => r.rows.filter(x => x.source === "live").at(-1) ?? null);
+  const ids = newestLive.flatMap(x => (x ? [x.id] : [])), groups: number[][] = [];
+  for (let i = 0; i < ids.length; i += READINESS_READINGS_A_REQUEST) groups.push(ids.slice(i, i + READINESS_READINGS_A_REQUEST));
+  const readings = new Map<number, unknown>();
+  for (const got of await bounded(groups, 3, async g => {
+    const { data, error } = await db.from("library_snapshots").select("id,signals").in("id", g);
+    if (error) throw new Error("panel_readiness_read_failed");
+    return (data ?? []) as { id: number; signals: unknown }[];
+  })) for (const r of got) readings.set(Number(r.id), r.signals);
+  brands.forEach((s, i) => {
+    const rows = read[i]!.rows, live = rows.filter(r => r.source === "live"), last = newestLive[i];
+    const archiveQuarters = new Set(rows.filter(r => r.source !== "live").map(r => (typeof r.quarter === "string" ? r.quarter : quarterOf(r.captured_at))));
+    const r = readiness({ liveHomeCaptures: live.map(x => x.captured_at), archiveQuarters, gapQuarters: new Set(read[i]!.gaps), latestWellRead: !!last && readings.has(Number(last.id)) && wellRead(readings.get(Number(last.id))) }, now);
     if (r.ready) ready.add(s.domain); else waiting.push({ domain: s.domain, sector: s.sector, missing: r.missing });
-  }
+  });
   return { ready, waiting };
 }
 export async function readyDomains(db: Admin, sites: readonly PanelSite[], now = new Date()): Promise<Set<string>> {

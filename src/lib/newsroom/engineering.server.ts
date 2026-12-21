@@ -161,6 +161,8 @@ export async function runHealth(db: Admin, o: { now?: number; write?: boolean; f
     for (const job of Object.keys(jr.RUN_JOBS)) found.push(...jr.runProblems(job, runRows, e.HEALTH_PREFIX));
     const h = await payloadP;
     ms["reads"] = Date.now() - t0;
+    // 21 Dec 2026 · which of the site's health facts the payload waited for (empty when this instance had the payload already).
+    try { const parts = (await import("../health.server")).healthPayloadParts(); for (const [k, v] of Object.entries(parts)) ms[`p_${k}`] = v; } catch { /* a measure only */ }
     found.push(...e.staleProblems(h?.jobs ?? []));
     found.push(...e.storedPageProblems(h?.stored_pages));
     const runs = (await import("./design-review")).runsOf(rv).filter(r => r.kind !== "test");
