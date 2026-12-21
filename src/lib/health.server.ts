@@ -120,37 +120,48 @@ async function loadPayload(): Promise<HealthPayload> {
     if (error) throw error instanceof Error ? error : new Error(`health_facts: ${(error as { code?: string; message?: string })?.code ?? ""} ${(error as { message?: string })?.message ?? "unreadable"}`.trim());
     value = buildHealth({ ...(data as object), ...(pause && typeof pause === "object" && Object.keys(pause).length ? { ai_pause: pause } : {}), ...(indicators ? { indicators } : {}), ...(writer && typeof writer === "object" ? { story_writer: writer } : {}), ...(calls && typeof calls === "object" ? { newsroom_calls: calls } : {}), ...(deskFacts && typeof deskFacts === "object" ? { desk_calls: deskFacts } : {}), ...(history && typeof history === "object" ? { library_history: history } : {}), ...(ph !== undefined ? { producthunt: ph } : {}) } as never, new Date(now));
   }
-  // I3b: the brand-name check is a fact beside the jobs; unreadable reads as null and never changes the status.
-  const names = await import("./name-check.server").then(m => m.brandNameCheck()).catch(() => null);
-  // N1: the weekly spend cap (set or not, reached or not; no amounts); unreadable reads as null and never changes the status.
-  const spend = await supabaseAnon().rpc("spend_facts" as never).then(r => (r.error ? null : spendFacts(r.data)), () => null);
-  // W3a: museum works stored by source and the newest last_seen (public rows only); unreadable reads as null and never changes the status.
-  const art = await artHealth().catch(() => null);
-  // W3d: App Store icon colours for the newest week (service role read, counts only); unreadable reads as null and never changes the status.
-  const icons = await import("./icons/ingest.server").then(m => m.iconHealth()).catch(() => null);
-  // T1 · each stored page's age against its limit (anonymous read of keys and times only); unreadable reads as null and never changes the status.
-  const stored_pages = await import("./records/store.server").then(async m => {
-    // D1c · per-brand rows of a brand no longer tracked are left out (nothing rewrites them); an unreadable list counts every row.
-    const [metas, tracked] = await Promise.all([m.recordMetas(), m.trackedDomains().catch(() => null)]);
-    return (await import("./records/records")).storedAges(metas, now, tracked);
-  }).catch(() => null);
-  // T1 · this week's spend totals from the anonymous spend_week_facts() facade; unreadable reads as null and never changes the status.
-  const spend_week = await import("./newsroom/ledger.server").then(m => m.healthSpend(supabaseAnon() as never)).catch(() => null);
-  // R1 · active brands by sector and the categories / sub-categories at the 15-brand floor (anonymous read of four columns, paged).
-  const library = await (async () => {
-    const rows: { domain: string; sector: string | null; category: string | null; subcategory: string | null }[] = [];
-    for (let f = 0; ; f += 1000) { const { data, error } = await supabaseAnon().from("library_sites").select("domain,sector,category,subcategory").eq("active", true).order("domain").range(f, f + 999); if (error) return null; rows.push(...(data ?? [])); if (!data || data.length < 1000) break; }
-    const { librarySummary, libraryLine } = await import("./categories"); const s = librarySummary(rows);
-    // J1 · brands with a structure reading newer than 14 days (stored rows only); unreadable leaves the line as it was.
-    const sf = await import("./structure-read.server").then(m => m.structureFacts(now)).catch(() => null);
-    const sl = sf ? (await import("./structure")).structureHealthLine(sf) : null;
-    // R2a · panel, onboarding (and how many are ready), unfiled brands and the last panel step; unreadable leaves the line as it was.
-    // R2a-2 · the service client: onboarding readiness reads the private archive-gap rows.
-    const pf = await Promise.all([import("./panel.server"), import("@/integrations/supabase/client.server")]).then(([m, a]) => m.panelFacts(a.supabaseAdmin)).catch(() => null);
-    const pl = pf ? (await import("./panel")).panelHealthLine(pf) : null;
-    const base = sl ? `${libraryLine(s).replace(/\.$/, "")}; ${sl}.` : libraryLine(s);
-    return { ...s, structure: sf ? { fresh_desktop: sf.fresh_desktop, fresh_phone: sf.fresh_phone } : null, panel: pf, line: pl ? `${base} ${pl}` : base };
-  })().catch(() => null);
+  // 21 Dec 2026 · the seven facts below were read one after another (and, inside the library line, three more in a row): 19.2 s of
+  // the newsroom health run's 21.8 s on Sun 20 Dec, in a job that is given 15 s, and the same chain behind every fresh server that
+  // is asked for /api/public/health. None reads another's answer, so they are read side by side; each still answers null by itself
+  // when it cannot be read, and never changes the status.
+  const [names, spend, art, icons, stored_pages, spend_week, library] = await Promise.all([
+    // I3b: the brand-name check is a fact beside the jobs; unreadable reads as null and never changes the status.
+    import("./name-check.server").then(m => m.brandNameCheck()).catch(() => null),
+    // N1: the weekly spend cap (set or not, reached or not; no amounts); unreadable reads as null and never changes the status.
+    Promise.resolve(supabaseAnon().rpc("spend_facts" as never)).then(r => (r.error ? null : spendFacts(r.data)), () => null),
+    // W3a: museum works stored by source and the newest last_seen (public rows only); unreadable reads as null and never changes the status.
+    artHealth().catch(() => null),
+    // W3d: App Store icon colours for the newest week (service role read, counts only); unreadable reads as null and never changes the status.
+    import("./icons/ingest.server").then(m => m.iconHealth()).catch(() => null),
+    // T1 · each stored page's age against its limit (anonymous read of keys and times only); unreadable reads as null and never changes the status.
+    import("./records/store.server").then(async m => {
+      // D1c · per-brand rows of a brand no longer tracked are left out (nothing rewrites them); an unreadable list counts every row.
+      const [metas, tracked] = await Promise.all([m.recordMetas(), m.trackedDomains().catch(() => null)]);
+      return (await import("./records/records")).storedAges(metas, now, tracked);
+    }).catch(() => null),
+    // T1 · this week's spend totals from the anonymous spend_week_facts() facade; unreadable reads as null and never changes the status.
+    import("./newsroom/ledger.server").then(m => m.healthSpend(supabaseAnon() as never)).catch(() => null),
+    // R1 · active brands by sector and the categories / sub-categories at the 15-brand floor (anonymous read of four columns, paged).
+    (async () => {
+      const sites = (async () => {
+        const rows: { domain: string; sector: string | null; category: string | null; subcategory: string | null }[] = [];
+        for (let f = 0; ; f += 1000) { const { data, error } = await supabaseAnon().from("library_sites").select("domain,sector,category,subcategory").eq("active", true).order("domain").range(f, f + 999); if (error) return null; rows.push(...(data ?? [])); if (!data || data.length < 1000) break; }
+        return rows;
+      })();
+      // J1 · brands with a structure reading newer than 14 days (stored rows only); unreadable leaves the line as it was.
+      const sfP = import("./structure-read.server").then(m => m.structureFacts(now)).catch(() => null);
+      // R2a · panel, onboarding (and how many are ready), unfiled brands and the last panel step; unreadable leaves the line as it was.
+      // R2a-2 · the service client: onboarding readiness reads the private archive-gap rows.
+      const pfP = Promise.all([import("./panel.server"), import("@/integrations/supabase/client.server")]).then(([m, a]) => m.panelFacts(a.supabaseAdmin)).catch(() => null);
+      const [rows, sf, pf] = await Promise.all([sites, sfP, pfP]);
+      if (!rows) return null;
+      const { librarySummary, libraryLine } = await import("./categories"); const s = librarySummary(rows);
+      const sl = sf ? (await import("./structure")).structureHealthLine(sf) : null;
+      const pl = pf ? (await import("./panel")).panelHealthLine(pf) : null;
+      const base = sl ? `${libraryLine(s).replace(/\.$/, "")}; ${sl}.` : libraryLine(s);
+      return { ...s, structure: sf ? { fresh_desktop: sf.fresh_desktop, fresh_phone: sf.fresh_phone } : null, panel: pf, line: pl ? `${base} ${pl}` : base };
+    })().catch(() => null),
+  ]);
   value = { ...value, brand_names: names, spend, art, icons, stored_pages, spend_week, library };
   cache = { at: now, value };
   return value;
