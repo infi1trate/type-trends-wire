@@ -1,13 +1,18 @@
 import { KeyNav } from "@/components/a4/KeyNav";
 // Read owns the page, lens note, print frame and overlays; ShellHeader owns the unchanged masthead, nav and Menu sheet.
 import { PrintFrame, PrintMark } from "./PrintFrame";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { readBarOf, readKeyHref, type SectionId } from "@/lib/ia";
 import { lensLine } from "@/lib/shell";
 import { sectorName } from "@/lib/labels";
 import { Glossary } from "@/components/terminal/Glossary";
-import { Methodology } from "@/components/terminal/Methodology";
+// 22 Dec 2026 · the methodology panel is loaded when a reader opens it, not with every Read page. Its text is assembled at load from
+// the rulebooks themselves (the MCP's methodology, the ledger, the tiers, the story rules, and through those the story engine's
+// candidates and the writer): about 110 ms of the 280 ms of code a fresh server loaded before any Read page, and the same code in
+// every reader's browser. The panel is only ever opened by a reader's action (state set in an effect or a click), never drawn by
+// the server, so nothing a reader sees on arrival changes.
+const Methodology = lazy(() => import("@/components/terminal/Methodology").then(m => ({ default: m.Methodology })));
 import { useLocationParts, useModeToggle, useSectorLens } from "./lens";
 import { ShellHeader } from "./ShellHeader";
 
@@ -83,7 +88,7 @@ function ReadShellFrame({ children, label, section, lens = false, note: ownNote 
     {/* Glossary and methodology are terminal-density overlays: they keep the dark mode on Read pages. */}
     <div data-mode="dark" className="contents">
       {overlay === "glossary" && <Glossary onClose={close} focus={anchor} />}
-      {overlay === "method" && <Methodology onClose={close} focus={anchor} />}
+      {overlay === "method" && <Suspense fallback={null}><Methodology onClose={close} focus={anchor} /></Suspense>}
     </div>
   </>;
 }

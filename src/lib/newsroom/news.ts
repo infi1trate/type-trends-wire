@@ -197,15 +197,16 @@ export function pitchFor(p: WirePick, changes: readonly { id: number; domain: st
 
 // WHAT READERS SEE -----------------------------------------------------------------------------------------------------------------
 export type PublicPick = { pick_id: number; item_id?: number; at: string; subject: string; line: string; domain: string | null; title: string; url: string; source: string; published_at: string };
-export type WireBlockRow = { id: number; line: string; url: string; outlet: string; date: string; brand: { domain: string; name: string } | null };
+import type { WireBlockRow } from "./wire-words";
+export type { WireBlockRow } from "./wire-words";
 /** Up to five picks from the last 24 hours, newest first; a brand tag only for a brand tracked now. Empty: the block is not shown. */
 export function wireBlock(picks: readonly PublicPick[], now: number, o: { active: ReadonlySet<string>; name: (d: string) => string }): WireBlockRow[] {
   return picks.filter(p => Date.parse(p.at) > now - WIRE_BLOCK_HOURS * 36e5 && Date.parse(p.at) <= now + 60_000 && /^https?:\/\//i.test(p.url))
     .sort((a, b) => b.at.localeCompare(a.at) || b.pick_id - a.pick_id).slice(0, WIRE_BLOCK_MAX)
     .map(p => ({ id: p.pick_id, line: p.line, url: p.url, outlet: p.source, date: p.published_at, brand: p.domain && o.active.has(p.domain) ? { domain: p.domain, name: o.name(p.domain) } : null }));
 }
-export const WIRE_TITLE = "The wire", WIRE_SUB = "Links a designer should see, picked from the publications we read";
-export const WIRE_DATA_HREF = "/terminal?panel=wire";
+// The block's words live in `wire-words.ts` so a reader page can take them without loading this rulebook.
+export { WIRE_TITLE, WIRE_SUB, WIRE_DATA_HREF } from "./wire-words";
 
 /** N4b · a news desk pass that does not call says why at most this often (data_run, run `picks`). */
 export const NEWS_WHY_EVERY_MS = 3_600_000;

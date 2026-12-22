@@ -61,12 +61,17 @@ async function buildInput(sector: string, format: FormatFilter): Promise<FrontIn
   // C1 · the lead pictures' stored record and the pictures index start with the first reads (they waited for them before).
   const leadsP = mark("leads", storedLeads()), picsP = mark("pictures", picturesSafe());
   leadsP.catch(() => {}); picsP.catch(() => {}); // awaited below; a failure there is the build's, never a stray rejection
-  const [all, { snap, tiers, signals }, moves, fresh, series, index, studies] = await Promise.all([
+  const readsP = Promise.all([
     // N1 · the owner's wire-only switch takes stories off the front page only (off by default; an unreadable switch reads as off).
     mark("stories", Promise.all([storyIndex(), import("../newsroom/newsroom.server").then(m => m.wireOnlyOn()).catch(() => false), import("../newsroom/wire-only")]).then(([a, on, w]) => w.frontStories(a, on))),
     mark("signals", latestSignals("all")), mark("moving", read.movingRuns()), mark("freshness", loadFreshness().catch(() => null)), mark("series", quarterSeries().catch(() => [])), mark("index", siteTraitIndex().catch(() => [])),
     mark("studies", import("../data-stories/page.server").then(m => m.storedStudyShelf()).catch(() => null)),
   ]);
+  // 22 Dec 2026 · a measure, to be taken out once read: the host's clock stands still while code runs and moves on any wait, so
+  // one empty wait AFTER every read is on its way says how long loading the code and sending the reads really took. The reads are
+  // already out, so this holds nothing back.
+  await realTick(); took["real_sent"] = Date.now() - now;
+  const [all, { snap, tiers, signals }, moves, fresh, series, index, studies] = await readsP;
   const headlineKeys = new Set([...tiers.values()].filter(t => t.tier === "headline").map(t => t.key));
   const byKey = new Map(signals.map(s => [s.key, s]));
   const lens = sector === "all" ? null : lensSignals(snap.rows, tiers, sector);
@@ -102,6 +107,8 @@ async function buildInput(sector: string, format: FormatFilter): Promise<FrontIn
   took["total"] = Date.now() - now; builtTook(sector, format, took);
   return input;
 }
+/** One empty wait: after it the host's clock reads real time (it does not move while code runs). */
+const realTick = () => new Promise<void>(r => setTimeout(r, 0));
 /** The part times of the newest build of each lens on this instance (a hundred lenses at most). */
 const tookBy = new Map<string, Record<string, number>>();
 function builtTook(sector: string, format: FormatFilter, took: Record<string, number>) {
@@ -173,10 +180,21 @@ export function loadFront(rawSector: unknown, rawFormat: unknown): Promise<Front
 export async function loadFrontTop(rawSector: unknown, rawFormat: unknown): Promise<FrontTop> {
   const k = { sector: resolveSector(rawSector), format: resolveFormat(rawFormat) };
   const t0 = Date.now();
-  const m = fronts.peek(k) ?? frontModel(await inputs(k));
+  let m = fronts.peek(k), real: Record<string, number> = {};
+  if (!m) {
+    // 22 Dec 2026 · a measure, to be taken out once read (two empty waits on a build, none on a ready model): in real time, how
+    // long until the inputs were in hand (`real_input`: waits AND this server's own work, from the last moment the clock moved
+    // before the read began) and how long the model then took to work out (`real_model`). Monday's samples: reads wait about
+    // 0.5 s, the block reaches the browser at about 2 s; these two say where the rest goes.
+    const input = await inputs(k);
+    await realTick(); const a = Date.now();
+    m = frontModel(input);
+    await realTick();
+    real = { real_input: a - t0, real_model: Date.now() - a };
+  }
   const { chart: _c, launches: _l, strip: _s, collections: _co, editions: _e, dataStories: _d, archive: _a, ...top } = m;
   const built = tookBy.get(lensKey(k));
-  return { ...top, took: built ? { ...built, wait: Date.now() - t0 } : null };
+  return { ...top, took: built ? { ...built, ...real, wait: Date.now() - t0 } : null };
 }
 const restOf = (m: FrontModel): FrontRest => ({ chart: m.chart, launches: m.launches, strip: m.strip, collections: m.collections, editions: m.editions, dataStories: m.dataStories, archive: m.archive, sections: m.sections, format: m.format, sector: m.sector, now: m.now, state: m.state });
 /** The editions wait at most this long beside the rest; late, the last editions this instance read are used (or none). */

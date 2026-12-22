@@ -8,7 +8,7 @@ import { PictureMenu } from "./FrontHero";
 import { Secondary } from "@/components/brand/Containers";
 import type { FrontTape } from "@/lib/front/tape-block";
 import { FRONT_TAPE_TITLE, WHOLE_TAPE_HREF, confirmedSummary } from "@/lib/front/tape-block";
-import { WIRE_DATA_HREF, WIRE_TITLE, type WireBlockRow } from "@/lib/newsroom/news";
+import { WIRE_DATA_HREF, WIRE_TITLE, type WireBlockRow } from "@/lib/newsroom/wire-words";
 import { shortDay } from "@/lib/labels";
 
 /** One band header: the section's name, one plain line of what is inside, and its "All … →" link at the right. */
