@@ -24,33 +24,58 @@ export async function loadSites(db: Admin): Promise<SiteRow[]> {
 }
 
 export type Waiting = { domain: string; sector: string; missing: string[] };
-/** How many onboarding brands are read at once (two small requests a brand). */
-export const READINESS_AT_ONCE = 8;
+/** How many onboarding brands one request asks for (captures without their readings: about twenty rows a brand). */
+export const READINESS_BRANDS_A_REQUEST = 30;
+/** How many such groups are read at once (two requests a group; the host sends six requests at a time). */
+export const READINESS_AT_ONCE = 3;
 /** How many captures' whole readings one request asks for (only each brand's newest live capture is read whole). */
 export const READINESS_READINGS_A_REQUEST = 60;
+const READINESS_PAGE = 1000, READINESS_PAGES_MAX = 40;
+/** Every row of one grouped read, a thousand a page, in a fixed order; a failed page fails the report. */
+async function readinessPages<T>(ask: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let p = 0; p < READINESS_PAGES_MAX; p++) {
+    const { data, error } = await ask(p * READINESS_PAGE, (p + 1) * READINESS_PAGE - 1);
+    if (error) throw new Error("panel_readiness_read_failed");
+    const rows = (data ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < READINESS_PAGE) return out;
+  }
+  throw new Error("panel_readiness_read_failed");
+}
 /** Readiness of every onboarding brand.
  *
  *  21 Dec 2026 · it read one brand after another, and for each brand every home capture WITH its whole reading: 181 brands, 3,436
  *  captures, 53 MB of JSON and about 19 s a time, on every fresh server asked for the health page (about 78 whole passes and 14,084
  *  such requests in five days) and in the newsroom's health run, which is given 15 s and so was cut off most days. The rules need
  *  three things only: each capture's source and time, an archive copy's quarter, and whether the NEWEST live capture reads clearly.
- *  So each brand's captures are read without their readings (the quarter is asked for by path), eight brands at a time, and then
- *  only each brand's newest live capture is read whole, sixty a request. Same rules (`readiness`, `wellRead`), same answer, same
- *  order; held against the old body in panel-readiness-narrow.test.ts. A capture that vanished between the two reads counts as
- *  not clearly read: never as ready. */
+ *  So the captures are read without their readings (the quarter is asked for by path), and then only each brand's newest live
+ *  capture is read whole, sixty a request.
+ *
+ *  22 Dec 2026 · that first cut still asked two requests a brand (362), eight brands at a time, and the host sends six requests at
+ *  a time: the health run measured it at 11.1 s (`p_panel`). Requests are what cost here, not rows. Brands are now asked for thirty
+ *  to a request (their captures in one read, their settled gaps in another, a thousand rows a page): about eighteen requests in
+ *  all for 181 brands.
+ *
+ *  Same rules (`readiness`, `wellRead`), same answer, same order; held against the old body in panel-readiness-narrow.test.ts.
+ *  Per brand the old reader took at most 1,000 captures (oldest first) and 200 gaps: kept. A capture that vanished between the two
+ *  reads counts as not clearly read: never as ready. */
 export async function readinessReport(db: Admin, sites: readonly PanelSite[], now = new Date()): Promise<{ ready: Set<string>; waiting: Waiting[] }> {
   const ready = new Set<string>(), waiting: Waiting[] = [];
   const brands = sites.filter(onboarding);
   const { bounded } = await import("./stories/load-plan");
-  type Cap = { id: number; source: string; captured_at: string; quarter: unknown };
-  const read = await bounded(brands, READINESS_AT_ONCE, async s => {
-    const [snaps, gaps] = await Promise.all([
-      db.from("library_snapshots").select("id,source,captured_at,quarter:signals->archive->quarter").eq("domain", s.domain).eq("page_type", "home").eq("viewport", "desktop").order("captured_at").range(0, 999),
-      db.from("library_archive_gaps").select("quarter").eq("domain", s.domain).range(0, 199),
-    ]);
-    if (snaps.error || gaps.error) throw new Error("panel_readiness_read_failed");
-    return { rows: (snaps.data ?? []) as unknown as Cap[], gaps: (gaps.data ?? []).map(g => g.quarter) };
-  });
+  type Cap = { id: number; domain: string; source: string; captured_at: string; quarter: unknown };
+  const asked: string[][] = [];
+  for (let i = 0; i < brands.length; i += READINESS_BRANDS_A_REQUEST) asked.push(brands.slice(i, i + READINESS_BRANDS_A_REQUEST).map(s => s.domain));
+  const capsBy = new Map<string, Cap[]>(), gapsBy = new Map<string, string[]>();
+  for (const got of await bounded(asked, READINESS_AT_ONCE, g => Promise.all([
+    readinessPages<Cap>((from, to) => db.from("library_snapshots").select("id,domain,source,captured_at,quarter:signals->archive->quarter").in("domain", g).eq("page_type", "home").eq("viewport", "desktop").order("domain").order("captured_at").order("id").range(from, to)),
+    readinessPages<{ domain: string; quarter: string }>((from, to) => db.from("library_archive_gaps").select("domain,quarter").in("domain", g).order("domain").order("quarter").order("noted_at").range(from, to)),
+  ]))) {
+    for (const c of got[0]) { const l = capsBy.get(c.domain); if (l) l.push(c); else capsBy.set(c.domain, [c]); }
+    for (const x of got[1]) { const l = gapsBy.get(x.domain); if (l) l.push(x.quarter); else gapsBy.set(x.domain, [x.quarter]); }
+  }
+  const read = brands.map(s => ({ rows: (capsBy.get(s.domain) ?? []).slice(0, 1000), gaps: (gapsBy.get(s.domain) ?? []).slice(0, 200) }));
   const newestLive = read.map(r => r.rows.filter(x => x.source === "live").at(-1) ?? null);
   const ids = newestLive.flatMap(x => (x ? [x.id] : [])), groups: number[][] = [];
   for (let i = 0; i < ids.length; i += READINESS_READINGS_A_REQUEST) groups.push(ids.slice(i, i + READINESS_READINGS_A_REQUEST));
