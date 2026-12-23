@@ -8,7 +8,12 @@ import { hexName } from "../agency/changes";
 
 export const FINDING_KINDS = ["contradiction", "detector", "impossible", "coverage", "wrong website"] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
-export const DETECTOR_SAMPLE = 25, COVERAGE_DAYS = 3, SECTOR_MIN = 15, BACKTEST_DAYS = 28, BACKTEST_FLAT_PP = 0.5;
+// 23 Dec 2026 · COVERAGE_DAYS was 3, from when every brand was captured every day. Since the hourly check keeps a capture only when
+// the homepage changed, a brand that stands still gets its next stored capture at Saturday's full crawl: three days flagged every
+// such brand midweek (181 opened Fri 18 Dec, 183 closed after Saturday's crawl, 199 opened Tue 22 Dec), and writing those took
+// the daily run past a minute, which the crawler reads as a slow database and stands down for. Eight days is the full crawl's
+// week and a day: a finding now means even the full crawl brought no good capture.
+export const DETECTOR_SAMPLE = 25, COVERAGE_DAYS = 8, SECTOR_MIN = 15, BACKTEST_DAYS = 28, BACKTEST_FLAT_PP = 0.5;
 /** A finding as the daily run opens it; `key` is stable, so the same problem is never opened twice while open. */
 export type Finding = { kind: FindingKind; key: string; subject: string; measure: string | null; expected: string | null; found: string | null; receipt: Record<string, unknown> };
 /** The measures the product holds (a finding, a citation or a proposal may name only these). */

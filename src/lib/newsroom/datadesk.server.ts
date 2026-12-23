@@ -71,6 +71,8 @@ export type DataRun = { ran: boolean; why: string; counts: Record<string, number
  * One day's checks (code, no model). `write` opens new findings and closes ones the run no longer finds, through the door as `data`, and
  * logs the run; without it the run only reports (the proof). Runs once a UTC day unless `force`. Never throws.
  */
+/** The daily run writes its findings for this long at most, this many at a time. */
+export const CHECKS_WRITE_MS = 12_000, CHECKS_WRITES_AT_ONCE = 3;
 export async function runDataChecks(db: Admin, o: { now?: number; write?: boolean; force?: boolean } = {}): Promise<DataRun> {
   const now = o.now ?? Date.now(), out: DataRun = { ran: false, why: "", counts: {}, opened: 0, closed: 0, findings: [], errors: [] };
   try {
@@ -96,12 +98,13 @@ export async function runDataChecks(db: Admin, o: { now?: number; write?: boolea
     const colours: dd.ShownColour[] = cards.flatMap(c => c.palette.filter(p => /^#[0-9a-f]{6}$/i.test(p.hex) && p.name).map(p => ({ where: `card:${c.domain}`, subject: c.domain, name: p.name, hex: p.hex })));
     findings.push(...dd.impossibleFindings(ev.tape.filter(e => active.has(e.domain)).map(e => ({ id: e.id, domain: e.domain, before: e.before ?? {}, after: e.after ?? {}, detected_at: e.detected_at })), colours, validMonthly));
     // 4 · coverage: a good capture (a title or a headline) in the last three days; sectors; pages chosen as product.
-    const since4 = new Date(now - 4 * 864e5).toISOString(), since14 = new Date(now - 14 * 864e5).toISOString();
+    // The captures read reaches a day past the coverage window, so "no good capture in the window" is seen, not assumed.
+    const reach = (dd.COVERAGE_DAYS + 1) * 864e5, since4 = new Date(now - reach).toISOString(), since14 = new Date(now - 14 * 864e5).toISOString();
     const caps = await pages<{ domain: string; captured_at: string; title: string | null; h1: string | null }>((f, t) => db.from("library_snapshots").select("domain,captured_at,title:signals->>title,h1:signals->lexicon->>h1").eq("page_type", "home").eq("viewport", "desktop").eq("source", "live").gte("captured_at", since4).order("id", { ascending: false }).range(f, t), 20000, 500);
     const latest = new Map<string, { title: string | null; h1: string | null; captured_at: string }>(), good = new Map<string, string>();
     for (const c of caps) { if (!latest.has(c.domain)) latest.set(c.domain, c); if ((c.title?.trim() || c.h1?.trim()) && !good.has(c.domain)) good.set(c.domain, c.captured_at); }
     const products = await pages<{ domain: string; url: string | null; title: string | null; captured_at: string }>((f, t) => db.from("library_snapshots").select("domain,url,title:signals->>title,captured_at").eq("page_type", "product").eq("viewport", "desktop").eq("source", "live").gte("captured_at", since14).order("id", { ascending: false }).range(f, t), 5000, 500);
-    findings.push(...dd.coverageFindings(sites.map(s => ({ domain: s.domain, name: s.name ?? s.domain, sector: s.sector, last_good: good.get(s.domain) ?? (s.last_snapshot_at && Date.parse(s.last_snapshot_at) < now - 4 * 864e5 ? s.last_snapshot_at : null) })), products.filter(p => active.has(p.domain)), now));
+    findings.push(...dd.coverageFindings(sites.map(s => ({ domain: s.domain, name: s.name ?? s.domain, sector: s.sector, last_good: good.get(s.domain) ?? (s.last_snapshot_at && Date.parse(s.last_snapshot_at) < now - reach ? s.last_snapshot_at : null) })), products.filter(p => active.has(p.domain)), now));
     // 5 · wrong website: the name in its own title or headline, or on the allow-list with the same title.
     findings.push(...dd.wrongWebsite(sites.filter(s => latest.has(s.domain)).map(s => { const l = latest.get(s.domain)!, name = brandName(s.domain, s.name); return { domain: s.domain, name, title: l.title, nameInTitle: nameAppears([s.name, name], s.domain, [l.title, l.h1]), allowed: allowed({ domain: s.domain, title: l.title }) }; })));
     // 6 · W3a: AI-read fields whose reading was not steady in a sector between the latest two comparable forecast runs.
@@ -113,16 +116,25 @@ export async function runDataChecks(db: Admin, o: { now?: number; write?: boolea
     const open = await openFindings(db);
     const r = dd.reconcile(open, findings, new Set(dd.FINDING_KINDS));
     const { deskDoor } = await import("../stories/desk.server");
-    for (const f of r.open.slice(0, 200)) {
+    // 23 Dec 2026 · findings were written one after another, 200 at most each way: about 45 s on a day with many (76 s on 18 Dec),
+    // inside a crawler post, and a job run past a minute reads as a slow database for an hour. Now a few at a time and only while
+    // the time lasts (the clock moves with each write); what is left is still found, or still gone, at the next day's run.
+    const { bounded } = await import("../stories/load-plan");
+    const wrote = Date.now(), inTime = () => Date.now() - wrote < CHECKS_WRITE_MS;
+    let later = 0;
+    await bounded(r.open.slice(0, 200), CHECKS_WRITES_AT_ONCE, async f => {
+      if (!inTime()) { later++; return; }
       const res = await deskDoor("data", { action: "finding", kind: f.kind, key: f.key, subject: f.subject, ...(f.measure ? { measure: f.measure } : {}), ...(f.expected ? { expected: f.expected.slice(0, 600) } : {}), ...(f.found ? { found: f.found.slice(0, 600) } : {}), receipt: f.receipt });
       if (res.status < 300) out.opened++; else out.errors.push(`finding ${f.key}: ${res.status}`);
-    }
+    });
     const keyOf = new Map(open.map(o => [o.id, o.key])), day = new Date(now).toISOString().slice(0, 10);
-    for (const id of r.close.slice(0, 200)) {
+    await bounded(r.close.slice(0, 200), CHECKS_WRITES_AT_ONCE, async id => {
+      if (!inTime()) { later++; return; }
       const res = await deskDoor("data", { action: "finding_close", finding: id, reason: dd.closeReason(keyOf.get(id) ?? "", day) });
       if (res.status < 300) out.closed++;
-    }
-    await deskDoor("data", { action: "data_run", run: "checks", summary: `Daily checks: ${out.why}; ${out.opened} opened, ${out.closed} closed.`.slice(0, 600), counts: out.counts });
+    });
+    later += Math.max(0, r.open.length - 200) + Math.max(0, r.close.length - 200);
+    await deskDoor("data", { action: "data_run", run: "checks", summary: `Daily checks: ${out.why}; ${out.opened} opened, ${out.closed} closed${later ? `, ${later} left for the next run` : ""}.`.slice(0, 600), counts: out.counts });
   } catch (e) { out.errors.push(e instanceof Error ? e.message.slice(0, 120) : "error"); }
   return out;
 }
