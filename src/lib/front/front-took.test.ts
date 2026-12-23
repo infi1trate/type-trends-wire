@@ -14,16 +14,11 @@ describe("the front page says how long each part of its server build took", () =
     expect(server).toContain('took["total"] = Date.now() - now');
   });
   it("sends the newest build's times with the top read, with this read's own wait", () => {
-    expect(server).toMatch(/const built = tookBy\.get\(lensKey\(k\)\);\s*return \{ \.\.\.top, took: built \? \{ \.\.\.built, \.\.\.real, wait: Date\.now\(\) - t0 \} : null \};/);
+    expect(server).toMatch(/const built = tookBy\.get\(lensKey\(k\)\);\s*return \{ \.\.\.top, took: built \? \{ \.\.\.built, wait: Date\.now\(\) - t0 \} : null \};/);
   });
-  it("takes real time only where it holds no read back: after the reads are sent, and around the model on a build", () => {
-    // the empty wait inside the build comes after every read has been started
-    expect(server.indexOf("const readsP = Promise.all([")).toBeGreaterThan(0);
-    expect(server.indexOf('await realTick(); took["real_sent"]')).toBeGreaterThan(server.indexOf('mark("studies", '));
-    expect(server.indexOf('await realTick(); took["real_sent"]')).toBeLessThan(server.indexOf("= await readsP;"));
-    // a model this instance already holds is answered without any wait
-    expect(server).toMatch(/let m = fronts\.peek\(k\), real: Record<string, number> = \{\};\s*if \(!m\) \{/);
-    expect(server.match(/realTick\(\)/g)?.length).toBe(3);
+  it("keeps no empty timers: this host's clock does not move on them (tried 22 Dec, read 0)", () => {
+    expect(server).not.toContain("realTick");
+    expect(server).not.toContain("real_");
   });
   it("shows a reader nothing: the marker is a hidden, empty element beside an unchanged body", () => {
     expect(view).toContain("<span hidden data-front-took={JSON.stringify(m.took)} />");
