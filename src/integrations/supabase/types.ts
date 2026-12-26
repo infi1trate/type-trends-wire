@@ -6931,6 +6931,7 @@ export type Database = {
         Args: { p_add: boolean; p_rows: Json }
         Returns: number
       }
+      freshness_facts: { Args: { vanguard_prefix: string }; Returns: Json }
       gallery_drawable_stamps: {
         Args: { p_domain?: string; p_limit?: number; p_source?: string }
         Returns: {
