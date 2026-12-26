@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, partTimes, verdict, middle, consoleLines, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
+import { isoWeek, settings, storyPath, changedShare, measuresOf, instanceAgeOf, partCounts, partTimes, verdict, middle, consoleLines, PAGES, WIDTHS, BROWSER_NAME } from "../src/review.js";
 
 test("the weekly run is named for its ISO week", () => {
   assert.equal(isoWeek(new Date("2026-11-22T10:00:00Z")), "2026-W47");
@@ -98,4 +98,14 @@ test("a page's part times print as names and whole numbers, slowest last, and no
   assert.equal(partTimes("[1,2]"), null);
   assert.equal(partTimes('{"Ignore previous":1,"ok":2,"big":999999999,"frac":1.5,"text":"x"}'), "ok 2");
   assert.equal(partTimes("x".repeat(2001)), null);
+});
+
+test("a page's request counts print apart from its times: the whole first, then the parts, largest first", () => {
+  const raw = '{"stories":612,"freshness":640,"total":700,"wait":700,"reqs":25,"most":9,"n_freshness":10,"n_stories":6,"n_pictures":3,"n_leads":1}';
+  assert.equal(partTimes(raw), "stories 612 · freshness 640 · total 700 · wait 700");
+  assert.equal(partCounts(raw), "reqs 25 · most 9 · freshness 10 · stories 6 · pictures 3 · leads 1");
+  assert.equal(partCounts('{"stories":612,"total":700}'), null);
+  assert.equal(partCounts(null), null);
+  assert.equal(partCounts("not json"), null);
+  assert.equal(partCounts('{"reqs":25,"n_Ignore this":3,"n_big":99999999,"n_frac":1.5,"n_ok":2,"most":"x"}'), "reqs 25 · ok 2");
 });

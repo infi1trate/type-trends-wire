@@ -10,7 +10,7 @@ import { untick } from "../labels";
 import { rebrandSentence } from "../agency/changes";
 import { issueNumber, weekRange } from "../digest/week";
 import { wellCovered, type QuarterSeries } from "../kit";
-import { supabaseAnon } from "../mcp/supabase";
+import { countedPart, meterInScope, newRequestMeter, supabaseAnon, withMeter, type RequestMeter } from "../mcp/supabase";
 import { readerRunId } from "../real-runs";
 import { memo, memoBy } from "../memo";
 import { within } from "../deadline";
@@ -50,22 +50,36 @@ const loadEditionsSafe = () => import("../editions/editions.server").then(m => m
 
 /** Everything the model needs except the editions (the stories, signals, charts, pictures and the lead's evidence). One build serves
  *  the top read, the rest read and the full model, so the page's parts never start a second build of the same thing. */
-async function buildInput(sector: string, format: FormatFilter): Promise<FrontInput> {
+/** 26 Dec 2026 · the build under a request meter of its own (a child of any meter already counting, so a job's count stays whole):
+ *  how many requests the build itself sent, the most out at once, and how many each part sent. A fresh server's top block
+ *  waits on these through the host's six lanes; by reading the code it is about 25, ten of them the freshness line. This counts
+ *  them. A read another caller had already started (a shared in-flight load) is that caller's, not counted here. */
+function buildInput(sector: string, format: FormatFilter): Promise<FrontInput> {
+  const meter = newRequestMeter(meterInScope());
+  return withMeter(meter, () => buildCounted(sector, format, meter));
+}
+async function buildCounted(sector: string, format: FormatFilter, meter: RequestMeter): Promise<FrontInput> {
   const now = Date.now();
   // 21 Dec 2026 · a front read on a server 0 s old runs past the readers' 4 s limit about one time in four (8 of 31 such loads in
   // twelve days logged an error and lost a block until the browser asked again). Which part is last was not known: each part's
   // answer is timed from the build's start (`took`, kept per lens, sent with the top read, printed by the page review's log).
   const took: Record<string, number> = {};
-  const mark = <T,>(k: string, p: Promise<T>): Promise<T> => p.finally(() => { took[k] = Date.now() - now; });
-  const [read, { loadFreshness }, { siteTraitIndex }] = await mark("imports", Promise.all([import("../read.server"), import("../freshness.server"), import("../read.server")]));
+  const counts = { reqs: {} as Record<string, number>, req_ms: {} as Record<string, number> };
+  const mark = <T,>(k: string, f: () => PromiseLike<T>): Promise<T> => countedPart(k, counts, f).finally(() => { took[k] = Date.now() - now; });
+  const done = () => {
+    took["total"] = Date.now() - now; took["reqs"] = meter.requests; took["most"] = meter.most;
+    for (const [k, n] of Object.entries(counts.reqs)) if (n > 0) took[`n_${k}`] = n;
+    builtTook(sector, format, took);
+  };
+  const [read, { loadFreshness }, { siteTraitIndex }] = await mark("imports", () => Promise.all([import("../read.server"), import("../freshness.server"), import("../read.server")]));
   // C1 · the lead pictures' stored record and the pictures index start with the first reads (they waited for them before).
-  const leadsP = mark("leads", storedLeads()), picsP = mark("pictures", picturesSafe());
+  const leadsP = mark("leads", () => storedLeads()), picsP = mark("pictures", () => picturesSafe());
   leadsP.catch(() => {}); picsP.catch(() => {}); // awaited below; a failure there is the build's, never a stray rejection
   const readsP = Promise.all([
     // N1 · the owner's wire-only switch takes stories off the front page only (off by default; an unreadable switch reads as off).
-    mark("stories", Promise.all([storyIndex(), import("../newsroom/newsroom.server").then(m => m.wireOnlyOn()).catch(() => false), import("../newsroom/wire-only")]).then(([a, on, w]) => w.frontStories(a, on))),
-    mark("signals", latestSignals("all")), mark("moving", read.movingRuns()), mark("freshness", loadFreshness().catch(() => null)), mark("series", quarterSeries().catch(() => [])), mark("index", siteTraitIndex().catch(() => [])),
-    mark("studies", import("../data-stories/page.server").then(m => m.storedStudyShelf()).catch(() => null)),
+    mark("stories", () => Promise.all([storyIndex(), import("../newsroom/newsroom.server").then(m => m.wireOnlyOn()).catch(() => false), import("../newsroom/wire-only")]).then(([a, on, w]) => w.frontStories(a, on))),
+    mark("signals", () => latestSignals("all")), mark("moving", () => read.movingRuns()), mark("freshness", () => loadFreshness().catch(() => null)), mark("series", () => quarterSeries().catch(() => [])), mark("index", () => siteTraitIndex().catch(() => [])),
+    mark("studies", () => import("../data-stories/page.server").then(m => m.storedStudyShelf()).catch(() => null)),
   ]);
   // 23 Dec 2026 · an empty timer does not move this host's clock (three "real time" marks read 0 on every build, 22 Dec): only
   // real requests do. What is not waits is measured from outside, by the page review (`top block reached the browser at`).
@@ -76,7 +90,7 @@ async function buildInput(sector: string, format: FormatFilter): Promise<FrontIn
   const points: Record<string, number[]> = Object.fromEntries(series.map(s => [s.key, s.quarters.filter(wellCovered).map(p => p.s as number)]));
   const quarters: Record<string, string[]> = Object.fromEntries(series.map(s => [s.key, s.quarters.filter(wellCovered).map(p => p.q)]));
   const quiet = pageState(streamOf(all).filter(s => s.type !== "launch").map(s => s.happened_at), now) === "quiet";
-  const archiveMoves: ArchiveMove[] = quiet ? await mark("archive", import("../rebrands.server").then(m => m.readerRebrands()).then(r => r.rows.map(x => ({ id: `rebrand:${x.id}`, at: x.confirmed_at, headline: rebrandSentence(x), line: x.read ? clip(untick(x.read)) : null, href: `/brands/${encodeURIComponent(x.domain)}`, source: x.source }))).catch(() => [])) : [];
+  const archiveMoves: ArchiveMove[] = quiet ? await mark("archive", () => import("../rebrands.server").then(m => m.readerRebrands()).then(r => r.rows.map(x => ({ id: `rebrand:${x.id}`, at: x.confirmed_at, headline: rebrandSentence(x), line: x.read ? clip(untick(x.read)) : null, href: `/brands/${encodeURIComponent(x.domain)}`, source: x.source }))).catch(() => [])) : [];
   // I1: stored site icons for single-brand rows (the pictures index; an empty map when it can't be read).
   const pics = await picsP;
   const input: FrontInput = {
@@ -98,11 +112,11 @@ async function buildInput(sector: string, format: FormatFilter): Promise<FrontIn
     // C1 · the lead's pictures from the stored `front-leads` record when it holds this story (a cold server spent ~1.4 s of reads on
     // them), else worked out here as before. Only the story's own sources and the stored pictures decide them, never its text.
     const rec = await leadsP;
-    const leadEvidence = rec && lead.id in rec ? rec[lead.id] ?? null : await mark("lead_live", leadEvidenceOf(lead, pics, input.brandNames));
-    took["total"] = Date.now() - now; builtTook(sector, format, took);
+    const leadEvidence = rec && lead.id in rec ? rec[lead.id] ?? null : await mark("lead_live", () => leadEvidenceOf(lead, pics, input.brandNames));
+    done();
     if (leadEvidence) return { ...input, leadEvidence };
   }
-  took["total"] = Date.now() - now; builtTook(sector, format, took);
+  done();
   return input;
 }
 /** The part times of the newest build of each lens on this instance (a hundred lenses at most). */

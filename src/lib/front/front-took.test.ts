@@ -13,6 +13,15 @@ describe("the front page says how long each part of its server build took", () =
       expect(server, part).toContain(`mark("${part}", `);
     expect(server).toContain('took["total"] = Date.now() - now');
   });
+  it("counts the requests the build itself sent, the most out at once, and each part's share", () => {
+    expect(server).toContain("const meter = newRequestMeter(meterInScope());");            // a child: a job's own count stays whole
+    expect(server).toContain("return withMeter(meter, () => buildCounted(sector, format, meter));");
+    expect(server).toContain('countedPart(k, counts, f).finally(() => { took[k] = Date.now() - now; })');
+    expect(server).toContain('took["reqs"] = meter.requests; took["most"] = meter.most;');
+    expect(server).toContain("if (n > 0) took[`n_${k}`] = n;");
+    // every timed part is handed over as a call still to be made, so its requests are counted as its own
+    expect(server.match(/mark\("[a-z_]+", (?!\(\) =>)/g) ?? []).toEqual([]);
+  });
   it("sends the newest build's times with the top read, with this read's own wait", () => {
     expect(server).toMatch(/const built = tookBy\.get\(lensKey\(k\)\);\s*return \{ \.\.\.top, took: built \? \{ \.\.\.built, wait: Date\.now\(\) - t0 \} : null \};/);
   });
